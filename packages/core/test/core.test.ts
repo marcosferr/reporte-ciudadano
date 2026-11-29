@@ -203,7 +203,8 @@ describe("GIS", () => {
     expect(inPoly.total).toBeLessThan(sum.total);
     const csv = await stats.exportCSV({ category: "raudal" });
     expect(csv.split("\n")[0]).toContain("codigo");
-    const geo = (await stats.exportGeoJSON()) as { features: unknown[] };
+    const geo = (await stats.exportGeoJSON("https://ciudadano.com.py")) as { features: { properties: { url: string } }[] };
+    expect(geo.features[0].properties.url).toMatch(/^https:\/\/ciudadano\.com\.py\/r\//);
     expect(geo.features.length).toBe(sum.total);
   });
 

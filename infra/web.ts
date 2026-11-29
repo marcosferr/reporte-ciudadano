@@ -2,14 +2,18 @@ import { createAuth } from "./auth";
 import { edgeSecret, internalSecrets, turnstileSecret } from "./secrets";
 import { mediaPermissions, type createStorage } from "./storage";
 
-export const DOMAIN = "ciudadano.tereredev.com";
+export const DOMAIN = "ciudadano.com.py";
+/** Responden con 301 al dominio principal: el dominio anterior (enlaces ya compartidos) y www. */
+export const REDIRECT_DOMAINS = ["ciudadano.tereredev.com", "www.ciudadano.com.py"];
 
 /**
  * CloudFront (Router) delante de todo:
  *   /media/*  → bucket (fotos públicas difuminadas)
  *   /*        → Astro SSR en Lambda (páginas, API y tiles MVT)
  *
- * El DNS está en Hostinger, así que el certificado ACM se valida a mano y se pasa con CERT_ARN.
+ * El certificado ACM cubre DOMAIN y REDIRECT_DOMAINS y se pasa con CERT_ARN: tereredev.com está en Hostinger,
+ * así que SST no puede validarlo solo. Los REDIRECT_DOMAINS son alias de esta misma distribución y la función
+ * de borde los redirige; con `redirects` de SST irían a otra distribución y el alias tendría que mudarse.
  */
 export function createWeb(opts: {
   media: ReturnType<typeof createStorage>["media"];
@@ -20,12 +24,12 @@ export function createWeb(opts: {
   const useDomain = $app.stage === "production" && !!certArn;
 
   const router = new sst.aws.Router("Router", {
-    domain: useDomain ? { name: DOMAIN, dns: false, cert: certArn } : undefined,
+    domain: useDomain ? { name: DOMAIN, aliases: REDIRECT_DOMAINS, dns: false, cert: certArn } : undefined,
     edge: {
       viewerRequest: {
         // La IP real del visitante (no falsificable, a diferencia de X-Forwarded-For) y la prueba de que el
         // pedido pasó por CloudFront. Pisan cualquier valor que mande el cliente con esos nombres.
-        injection: $interpolate`event.request.headers["x-rc-viewer-ip"] = { value: event.viewer.ip };
+        injection: $interpolate`${useDomain ? redirectToDomain : ""}event.request.headers["x-rc-viewer-ip"] = { value: event.viewer.ip };
   event.request.headers["x-rc-edge"] = { value: "${edgeSecret.result}" };`,
       },
     },
@@ -34,7 +38,7 @@ export function createWeb(opts: {
 
   const siteUrl = useDomain ? `https://${DOMAIN}` : router.url;
 
-  // SES: se habilita con SES_ENABLED=1 una vez cargados en Hostinger los registros de verificación/DKIM
+  // SES: se habilita con SES_ENABLED=1 una vez cargados en Route 53 los registros de verificación/DKIM
   // (el deploy espera a que el dominio esté verificado). Sin SES los avisos quedan en los logs y los
   // correos de cuenta salen del remitente de Cognito.
   const email = $app.stage === "production" && process.env.SES_ENABLED === "1"
@@ -79,3 +83,14 @@ export function createWeb(opts: {
 
   return { router, web, auth, siteUrl };
 }
+
+/** 301 de los REDIRECT_DOMAINS al dominio principal, con la misma ruta y query string. */
+const redirectToDomain = `if (${JSON.stringify(REDIRECT_DOMAINS)}.includes(event.request.headers.host.value)) {
+    var qs = Object.keys(event.request.querystring).map((k) => {
+      var q = event.request.querystring[k];
+      return (q.multiValue || [q]).map((v) => (v.value === "" ? k : k + "=" + v.value)).join("&");
+    }).join("&");
+    return { statusCode: 301, statusDescription: "Moved Permanently",
+      headers: { location: { value: "https://${DOMAIN}" + event.request.uri + (qs ? "?" + qs : "") } } };
+  }
+  `;

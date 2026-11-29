@@ -4,7 +4,7 @@ import { defineConfig } from "astro/config";
 import sst from "astro-sst";
 
 export default defineConfig({
-  site: process.env.SITE_URL ?? "https://ciudadano.tereredev.com",
+  site: process.env.SITE_URL ?? "https://ciudadano.com.py",
   output: "server",
   adapter: sst({ responseMode: "buffer" }),
   integrations: [react()],

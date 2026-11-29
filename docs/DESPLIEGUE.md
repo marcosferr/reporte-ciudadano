@@ -1,8 +1,8 @@
 # Despliegue y operación
 
-Cómo desplegar Reporte Ciudadano a AWS y operar producción. Solo lo necesitan quienes mantienen la instancia de https://ciudadano.tereredev.com o quieren montar la suya.
+Cómo desplegar Reporte Ciudadano a AWS y operar producción. Solo lo necesitan quienes mantienen la instancia de https://ciudadano.com.py o quieren montar la suya.
 
-> Para desplegar tu propia instancia con otro dominio, cambiá `DOMAIN` en `infra/web.ts` y los textos que mencionan `ciudadano.tereredev.com`.
+> Para desplegar tu propia instancia con otro dominio, cambiá `DOMAIN` y `REDIRECT_DOMAINS` en `infra/web.ts` y los textos que mencionan `ciudadano.com.py`.
 
 ## Credenciales
 
@@ -18,18 +18,21 @@ y corré todo con `AWS_PROFILE=<perfil>-sst`. En CI se usan las credenciales del
 
 ## Primer despliegue
 
-El DNS de `tereredev.com` está en Hostinger (no en Route 53), así que el certificado y los CNAME se cargan a mano.
+`ciudadano.com.py` está en Route 53. `ciudadano.tereredev.com` (el dominio anterior, redirige al nuevo) está en Hostinger, así que el certificado y los registros se cargan a mano.
 
 ### 1. Certificado ACM
 
+Un solo certificado para `DOMAIN` y los `REDIRECT_DOMAINS` de `infra/web.ts`:
+
 ```bash
-aws acm request-certificate --domain-name ciudadano.tereredev.com \
+aws acm request-certificate --domain-name ciudadano.com.py \
+  --subject-alternative-names www.ciudadano.com.py ciudadano.tereredev.com \
   --validation-method DNS --region us-east-1
 aws acm describe-certificate --certificate-arn <ARN> --region us-east-1 \
-  --query 'Certificate.DomainValidationOptions[0].ResourceRecord'
+  --query 'Certificate.DomainValidationOptions[].ResourceRecord'
 ```
 
-Cargá ese CNAME en el DNS y esperá a que el estado sea `ISSUED`. Tiene que estar en `us-east-1` porque lo usa CloudFront.
+Cargá los CNAME de validación de `ciudadano.com.py` y `www` en Route 53 y el de `ciudadano.tereredev.com` en Hostinger, y esperá a que el estado sea `ISSUED`. Tiene que estar en `us-east-1` porque lo usa CloudFront.
 
 ### 2. Variables
 
@@ -70,7 +73,10 @@ Salidas:
 
 ### 5. DNS
 
-CNAME `ciudadano` → el dominio de CloudFront de la salida `cloudfront`.
+Todos apuntan al dominio de CloudFront de la salida `cloudfront`:
+
+- Route 53: registros `A` y `AAAA` de tipo alias para `ciudadano.com.py` y `www.ciudadano.com.py`.
+- Hostinger: CNAME `ciudadano` de `tereredev.com` (si ya apunta a esa distribución, queda como está).
 
 ### 6. Primer admin
 
@@ -86,14 +92,14 @@ Para moderadores, igual con `--group-name moderador`.
 ### 7. Correo (SES)
 
 ```bash
-aws sesv2 get-email-identity --email-identity ciudadano.tereredev.com
+aws sesv2 get-email-identity --email-identity ciudadano.com.py
 ```
 
-Cargá los 3 CNAME de DKIM en el DNS, pedí salir del sandbox de SES desde la consola y redesplegá con `SES_ENABLED=1`. Hasta entonces los avisos quedan en los logs y los correos de cuenta salen del remitente de Cognito (límite de 50 por día).
+Cargá los 3 CNAME de DKIM en Route 53, pedí salir del sandbox de SES desde la consola y redesplegá con `SES_ENABLED=1`. Hasta entonces los avisos quedan en los logs y los correos de cuenta salen del remitente de Cognito (límite de 50 por día).
 
 ### 8. Google Search Console
 
-Verificá el dominio y enviá `https://ciudadano.tereredev.com/sitemap.xml`.
+Verificá el dominio y enviá `https://ciudadano.com.py/sitemap.xml`. Para no perder lo indexado, agregá también `ciudadano.tereredev.com` y avisá el cambio con "Cambio de dirección".
 
 ## Despliegues siguientes
 

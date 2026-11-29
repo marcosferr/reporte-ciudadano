@@ -1,5 +1,6 @@
 import { exportCSV, exportGeoJSON, type Scope } from "@rc/core/stats";
 import type { APIContext, APIRoute } from "astro";
+import { config } from "../../../lib/server/config";
 import { error, handle } from "../../../lib/server/http";
 import { scopeFromQuery, scopeSchema, toScope } from "./_scope";
 
@@ -13,7 +14,7 @@ async function respond(ctx: APIContext, scope: Scope) {
   const stamp = new Date().toISOString().slice(0, 10);
   const headers = { "Cache-Control": "public, max-age=600, s-maxage=3600", "Access-Control-Allow-Origin": "*" };
   if (ctx.params.format === "geojson") {
-    return new Response(JSON.stringify(await exportGeoJSON(scope)), {
+    return new Response(JSON.stringify(await exportGeoJSON(config.siteUrl, scope)), {
       headers: { ...headers, "Content-Type": "application/geo+json", "Content-Disposition": `attachment; filename="reportes-${stamp}.geojson"` },
     });
   }
