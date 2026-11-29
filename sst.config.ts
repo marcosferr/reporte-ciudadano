@@ -30,12 +30,13 @@ export default $config({
     const { media } = createStorage();
     createModeration(media, db, lambdaVpc);
     if (lambdaVpc) createBuses(media, db, lambdaVpc);
-    const { router, auth, siteUrl } = createWeb({ media, db, vpc: lambdaVpc });
+    const { router, auth, siteUrl, legacyRedirect } = createWeb({ media, db, vpc: lambdaVpc });
     if ($app.stage === "production") createBudget(30);
 
     return {
       url: siteUrl,
       cloudfront: router.url,
+      redirect: legacyRedirect?.domainName,
       hostedUi: auth.hostedUi,
       natInstance: vpc?.natInstanceId,
     };

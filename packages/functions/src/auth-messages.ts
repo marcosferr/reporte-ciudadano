@@ -8,7 +8,7 @@ export const handler: CustomMessageTriggerHandler = async (event) => {
   const attrs = event.request.userAttributes;
   const { subject, html } = renderEmail({
     kind,
-    siteUrl: process.env.SITE_URL ?? "https://ciudadano.tereredev.com",
+    siteUrl: process.env.SITE_URL ?? "https://ciudadano.com.py",
     email: attrs.email ?? "",
     name: attrs.name,
     codeParameter: event.request.codeParameter ?? "{####}",

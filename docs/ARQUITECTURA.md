@@ -13,7 +13,7 @@ Cómo está armado Reporte Ciudadano y por qué. Leelo antes de un cambio que to
 
 ```mermaid
 flowchart LR
-    U[Navegador / PWA] -->|HTTPS| CF[CloudFront<br/>ciudadano.tereredev.com]
+    U[Navegador / PWA] -->|HTTPS| CF[CloudFront<br/>ciudadano.com.py]
     CF -->|/media/*| S3P[(S3 public/)]
     CF -->|/*| WEB[Lambda Astro SSR<br/>páginas · API · tiles]
     U -.->|POST prefirmado| S3U[(S3 uploads/)]

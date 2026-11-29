@@ -1,26 +1,30 @@
 import { createAuth } from "./auth";
+import { createLegacyRedirect } from "./redirect";
 import { edgeSecret, internalSecrets, turnstileSecret } from "./secrets";
 import { mediaPermissions, type createStorage } from "./storage";
 
-export const DOMAIN = "ciudadano.tereredev.com";
+export const DOMAIN = "ciudadano.com.py";
+/** Dominio anterior: redirige con 301 a DOMAIN. Su DNS sigue en Hostinger. */
+export const LEGACY_DOMAIN = "ciudadano.tereredev.com";
 
 /**
  * CloudFront (Router) delante de todo:
  *   /media/*  → bucket (fotos públicas difuminadas)
  *   /*        → Astro SSR en Lambda (páginas, API y tiles MVT)
  *
- * El DNS está en Hostinger, así que el certificado ACM se valida a mano y se pasa con CERT_ARN.
+ * La zona de DOMAIN está en Route 53: SST crea el certificado ACM y los registros (también www, que
+ * redirige a DOMAIN). LEGACY_DOMAIN redirige a DOMAIN con su certificado validado a mano (CERT_ARN).
  */
 export function createWeb(opts: {
   media: ReturnType<typeof createStorage>["media"];
   db: sst.Linkable<any> | sst.aws.Postgres;
   vpc: { privateSubnets: $util.Input<string>[]; securityGroups: $util.Input<string>[] } | undefined;
 }) {
-  const certArn = process.env.CERT_ARN;
-  const useDomain = $app.stage === "production" && !!certArn;
+  const useDomain = $app.stage === "production";
+  const legacyCert = process.env.CERT_ARN;
 
   const router = new sst.aws.Router("Router", {
-    domain: useDomain ? { name: DOMAIN, dns: false, cert: certArn } : undefined,
+    domain: useDomain ? { name: DOMAIN, redirects: [`www.${DOMAIN}`], dns: sst.aws.dns() } : undefined,
     edge: {
       viewerRequest: {
         // La IP real del visitante (no falsificable, a diferencia de X-Forwarded-For) y la prueba de que el
@@ -33,12 +37,15 @@ export function createWeb(opts: {
   router.routeBucket("/media", opts.media, { rewrite: { regex: "^/media/(.*)$", to: "/public/$1" } });
 
   const siteUrl = useDomain ? `https://${DOMAIN}` : router.url;
+  const legacyRedirect = useDomain && legacyCert
+    ? createLegacyRedirect({ from: LEGACY_DOMAIN, to: DOMAIN, cert: legacyCert, dependsOn: [router] })
+    : undefined;
 
-  // SES: se habilita con SES_ENABLED=1 una vez cargados en Hostinger los registros de verificación/DKIM
-  // (el deploy espera a que el dominio esté verificado). Sin SES los avisos quedan en los logs y los
-  // correos de cuenta salen del remitente de Cognito.
+  // SES: se habilita con SES_ENABLED=1 (SST carga los registros DKIM en Route 53 y el deploy espera a que
+  // el dominio esté verificado). Sin SES los avisos quedan en los logs y los correos de cuenta salen del
+  // remitente de Cognito.
   const email = $app.stage === "production" && process.env.SES_ENABLED === "1"
-    ? new sst.aws.Email("Email", { sender: DOMAIN, dns: false })
+    ? new sst.aws.Email("Email", { sender: DOMAIN, dns: sst.aws.dns() })
     : undefined;
   const auth = createAuth(siteUrl, email);
 
@@ -77,5 +84,5 @@ export function createWeb(opts: {
     },
   });
 
-  return { router, web, auth, siteUrl };
+  return { router, web, auth, siteUrl, legacyRedirect };
 }

@@ -2,7 +2,7 @@
 
 Plataforma abierta para reportar y dar seguimiento a problemas urbanos de Paraguay —baches, raudales, inseguridad, vertederos ilegales, propaganda electoral fuera de fecha, alumbrado— con mapa, fotos y consultas GIS.
 
-**Producción:** https://ciudadano.tereredev.com
+**Producción:** https://ciudadano.com.py
 
 [![CI](https://github.com/marcosferr/reporte-ciudadano/actions/workflows/ci.yml/badge.svg)](https://github.com/marcosferr/reporte-ciudadano/actions/workflows/ci.yml)
 

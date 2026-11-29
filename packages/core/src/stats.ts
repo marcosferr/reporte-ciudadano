@@ -128,7 +128,7 @@ export async function exportGeoJSON(scope: Scope = {}, limit = 50000) {
         'codigo', r.public_code, 'titulo', r.title, 'categoria', c.slug, 'estado', r.status,
         'departamento', d.name, 'distrito', di.name, 'confirmaciones', r.confirmations_count,
         'creado', r.created_at, 'resuelto', r.resolved_at,
-        'url', 'https://ciudadano.tereredev.com/r/' || lower(r.public_code) || '-' || r.slug)
+        'url', 'https://ciudadano.com.py/r/' || lower(r.public_code) || '-' || r.slug)
     )), '[]'::json)) AS fc
     FROM (SELECT r.* FROM reports r JOIN categories c ON c.id = r.category_id WHERE ${where(scope)}
           ORDER BY r.created_at DESC LIMIT ${limit}) r

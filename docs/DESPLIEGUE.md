@@ -1,8 +1,8 @@
 # Despliegue y operación
 
-Cómo desplegar Reporte Ciudadano a AWS y operar producción. Solo lo necesitan quienes mantienen la instancia de https://ciudadano.tereredev.com o quieren montar la suya.
+Cómo desplegar Reporte Ciudadano a AWS y operar producción. Solo lo necesitan quienes mantienen la instancia de https://ciudadano.com.py o quieren montar la suya.
 
-> Para desplegar tu propia instancia con otro dominio, cambiá `DOMAIN` en `infra/web.ts` y los textos que mencionan `ciudadano.tereredev.com`.
+> Para desplegar tu propia instancia con otro dominio, creá su zona en Route 53, cambiá `DOMAIN` en `infra/web.ts` (y quitá `LEGACY_DOMAIN` si no tenés dominio anterior) y los textos que mencionan `ciudadano.com.py`.
 
 ## Credenciales
 
@@ -18,9 +18,22 @@ y corré todo con `AWS_PROFILE=<perfil>-sst`. En CI se usan las credenciales del
 
 ## Primer despliegue
 
-El DNS de `tereredev.com` está en Hostinger (no en Route 53), así que el certificado y los CNAME se cargan a mano.
+### 1. Dominio
 
-### 1. Certificado ACM
+La zona de `ciudadano.com.py` está en Route 53 y los NS del registro en NIC.py apuntan a ella. Con eso SST crea el certificado ACM y los registros de `ciudadano.com.py` y `www.ciudadano.com.py` (este último redirige al principal). No hay nada que cargar a mano.
+
+Para crear la zona en una instancia propia:
+
+```bash
+aws route53 create-hosted-zone --name <dominio> --caller-reference "$(date +%s)" \
+  --query 'DelegationSet.NameServers'
+```
+
+y cargá esos 4 NS en el registrador. Esperá a que `dig NS <dominio> +short` los devuelva antes del primer deploy: si no, la validación del certificado queda esperando.
+
+#### Dominio anterior (ciudadano.tereredev.com)
+
+Redirige con 301 a `ciudadano.com.py` (conserva ruta y query). Su DNS sigue en Hostinger, así que usa un certificado validado a mano:
 
 ```bash
 aws acm request-certificate --domain-name ciudadano.tereredev.com \
@@ -29,7 +42,7 @@ aws acm describe-certificate --certificate-arn <ARN> --region us-east-1 \
   --query 'Certificate.DomainValidationOptions[0].ResourceRecord'
 ```
 
-Cargá ese CNAME en el DNS y esperá a que el estado sea `ISSUED`. Tiene que estar en `us-east-1` porque lo usa CloudFront.
+Cargá ese CNAME en Hostinger, esperá a que el estado sea `ISSUED` y pasá el ARN en `CERT_ARN`. Sin `CERT_ARN` no se crea la redirección.
 
 ### 2. Variables
 
@@ -37,7 +50,7 @@ Copiá `.env.example` a `.env` y completá:
 
 | Variable | Obligatoria | Para qué |
 |---|---|---|
-| `CERT_ARN` | Sí (para el dominio) | Certificado del paso 1. Sin él se publica solo en el dominio de CloudFront |
+| `CERT_ARN` | No | Certificado de `ciudadano.tereredev.com` para la redirección al dominio nuevo (paso 1) |
 | `ALERT_EMAIL` | Recomendada | Alerta de presupuesto a USD 30/mes |
 | `PUBLIC_TURNSTILE_SITE_KEY` | No | Captcha para reportes anónimos |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | No | Login con Google |
@@ -64,13 +77,16 @@ Salidas:
 | Salida | Uso |
 |---|---|
 | `url` | URL pública |
-| `cloudfront` | destino del CNAME del dominio |
+| `cloudfront` | dominio de CloudFront de la distribución principal |
+| `redirect` | destino del CNAME `ciudadano` en Hostinger (redirección del dominio anterior) |
 | `hostedUi` | dominio de Cognito para configurar Google |
 | `natInstance` | ID de la instancia para el túnel SSM |
 
 ### 5. DNS
 
-CNAME `ciudadano` → el dominio de CloudFront de la salida `cloudfront`.
+Los registros de `ciudadano.com.py` los crea SST en Route 53.
+
+Para el dominio anterior: en Hostinger, CNAME `ciudadano` (de `tereredev.com`) → el dominio de la salida `redirect`. Hasta que lo cambies, `ciudadano.tereredev.com` responde error, porque el alias ya no está en la distribución principal.
 
 ### 6. Primer admin
 
@@ -86,14 +102,14 @@ Para moderadores, igual con `--group-name moderador`.
 ### 7. Correo (SES)
 
 ```bash
-aws sesv2 get-email-identity --email-identity ciudadano.tereredev.com
+aws sesv2 get-email-identity --email-identity ciudadano.com.py
 ```
 
-Cargá los 3 CNAME de DKIM en el DNS, pedí salir del sandbox de SES desde la consola y redesplegá con `SES_ENABLED=1`. Hasta entonces los avisos quedan en los logs y los correos de cuenta salen del remitente de Cognito (límite de 50 por día).
+Desplegá con `SES_ENABLED=1`: SST carga los CNAME de DKIM en Route 53 y espera a que el dominio quede verificado. Pedí salir del sandbox de SES desde la consola. Hasta entonces los avisos quedan en los logs y los correos de cuenta salen del remitente de Cognito (límite de 50 por día).
 
 ### 8. Google Search Console
 
-Verificá el dominio y enviá `https://ciudadano.tereredev.com/sitemap.xml`.
+Verificá el dominio `ciudadano.com.py` (con un TXT en Route 53) y enviá `https://ciudadano.com.py/sitemap.xml`. Si ya estaba `ciudadano.tereredev.com`, usá la herramienta de cambio de dirección de Search Console para avisar de la mudanza.
 
 ## Despliegues siguientes
 
