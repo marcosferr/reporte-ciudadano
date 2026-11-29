@@ -3,7 +3,7 @@ import { renderEmail, TRIGGER_KIND, type EmailKind } from "../src/auth-email";
 import { handler } from "../src/auth-messages";
 
 const kinds = [...new Set(Object.values(TRIGGER_KIND))] as EmailKind[];
-const base = { siteUrl: "https://ciudadano.tereredev.com/", email: "ana+test@correo.com", name: "Ana <b>Pérez</b>", codeParameter: "{####}", usernameParameter: "{username}" };
+const base = { siteUrl: "https://ciudadano.com.py/", email: "ana+test@correo.com", name: "Ana <b>Pérez</b>", codeParameter: "{####}", usernameParameter: "{username}" };
 
 describe("correos de Cognito", () => {
   it.each(kinds)("%s incluye el código, entra en el límite de Cognito y escapa datos", (kind) => {
@@ -12,7 +12,7 @@ describe("correos de Cognito", () => {
     expect(html).toContain("{####}");
     expect(html.length).toBeLessThan(20_000);
     expect(html).not.toContain("<b>");
-    expect(html).toContain("https://ciudadano.tereredev.com/brand/email-icon.png");
+    expect(html).toContain("https://ciudadano.com.py/brand/email-icon.png");
   });
 
   it("la invitación incluye usuario y contraseña temporal", () => {

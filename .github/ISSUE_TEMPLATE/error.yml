@@ -26,7 +26,7 @@ body:
     id: url
     attributes:
       label: URL o código del reporte
-      placeholder: https://ciudadano.tereredev.com/r/PY-2026-000123
+      placeholder: https://ciudadano.com.py/r/PY-2026-000123
   - type: input
     id: dispositivo
     attributes:
