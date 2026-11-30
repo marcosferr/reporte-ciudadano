@@ -3,7 +3,6 @@ import "maplibre-gl/dist/maplibre-gl.css";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { STATUS_LABEL, type Status } from "@rc/core/status";
 import { timeAgo } from "../../lib/format";
-import { busLayer } from "../../lib/client/buses";
 import { addReportLayers, ASU_BOUNDS, BASEMAP_STYLE, setReportFilters, STATUS_COLORS, collapseAttribution } from "../../lib/client/map";
 
 interface Category { slug: string; name: string; icon: string; color: string }
@@ -32,9 +31,6 @@ export default function MapView({ categories, initial, home }: {
   const [items, setItems] = useState<ListItem[]>([]);
   const [sheet, setSheet] = useState<"peek" | "open">("peek");
   const [loading, setLoading] = useState(false);
-  const [buses, setBuses] = useState(readBuses);
-  const busesRef = useRef<ReturnType<typeof busLayer>>(undefined);
-  const [mapReady, setMapReady] = useState(false);
   const filters = useMemo(() => ({ category: category || undefined, status: status || undefined }), [category, status]);
   const filtersRef = useRef(filters);
   filtersRef.current = filters;
@@ -60,8 +56,6 @@ export default function MapView({ categories, initial, home }: {
 
     map.on("load", () => {
       addReportLayers(map, filtersRef.current);
-      busesRef.current = busLayer(map);
-      setMapReady(true);
       refreshList();
     });
     map.on("moveend", () => {
@@ -90,7 +84,6 @@ export default function MapView({ categories, initial, home }: {
     window.addEventListener("rc:home", onHome);
     return () => {
       window.removeEventListener("rc:home", onHome);
-      busesRef.current?.destroy();
       map.remove();
     };
   }, []);
@@ -101,12 +94,6 @@ export default function MapView({ categories, initial, home }: {
     setReportFilters(map, filters);
     refreshList();
   }, [filters]);
-
-  useEffect(() => {
-    if (!mapReady) return;
-    busesRef.current?.show(buses);
-    saveBuses(buses);
-  }, [buses, mapReady]);
 
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   function refreshList() {
@@ -157,12 +144,8 @@ export default function MapView({ categories, initial, home }: {
               </button>
             ))}
           </div>
-          <button onClick={() => setBuses(!buses)} aria-pressed={buses}
-            className={`shrink-0 whitespace-nowrap rounded-xl px-3 text-xs font-semibold shadow ring-1 ${buses ? "bg-brand-600 text-white ring-transparent" : "bg-surface text-fg-muted ring-line"}`}>
-            <span aria-hidden>🚌</span> Colectivos
-          </button>
-          <a href="/cuando-salgo" title="¿Cuándo salgo?" className="flex shrink-0 items-center whitespace-nowrap rounded-xl bg-surface px-3 text-xs font-semibold text-fg-muted shadow ring-1 ring-line">
-            <span aria-hidden>⏱️</span><span className="sr-only sm:not-sr-only sm:ml-1">¿Cuándo salgo?</span>
+          <a href="/buses" className="flex shrink-0 items-center whitespace-nowrap rounded-xl bg-surface px-3 text-xs font-semibold text-fg-muted shadow ring-1 ring-line">
+            <span aria-hidden>🚌</span>&nbsp;Colectivos en vivo
           </a>
         </div>
       </div>
@@ -257,24 +240,6 @@ function readView(): { center: [number, number]; zoom: number } | null {
     return v && Array.isArray(v.center) ? v : null;
   } catch {
     return null;
-  }
-}
-
-// La capa de colectivos sigue prendida al recargar, mientras dure la pestaña (como la vista del mapa).
-function readBuses(): boolean {
-  try {
-    return sessionStorage.getItem("rc:buses") === "1";
-  } catch {
-    return false;
-  }
-}
-
-function saveBuses(on: boolean) {
-  try {
-    if (on) sessionStorage.setItem("rc:buses", "1");
-    else sessionStorage.removeItem("rc:buses");
-  } catch {
-    /* sin almacenamiento */
   }
 }
 

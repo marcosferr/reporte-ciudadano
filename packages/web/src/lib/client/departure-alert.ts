@@ -41,7 +41,7 @@ export async function alertNow({ title, body, tag }: { title: string; body: stri
   try {
     // Con el service worker la notificación sigue aunque se cierre la pestaña, y tocarla vuelve a esta página.
     const reg = await navigator.serviceWorker?.getRegistration();
-    if (reg) await reg.showNotification(title, { body, tag, icon: "/icon-192.png", badge: "/icon-192.png", data: { url: "/cuando-salgo" } });
+    if (reg) await reg.showNotification(title, { body, tag, icon: "/icon-192.png", badge: "/icon-192.png", data: { url: "/buses/cuando-salgo" } });
     else new Notification(title, { body, tag, icon: "/icon-192.png" });
     return true;
   } catch {

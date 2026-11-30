@@ -4,7 +4,7 @@ import type { APIRoute } from "astro";
 import { config } from "../lib/server/config";
 
 export const GET: APIRoute = async () => {
-  const urls = ["/", "/reportar", "/estadisticas", "/py", "/datos-abiertos", "/acerca", "/privacidad", "/terminos"];
+  const urls = ["/", "/reportar", "/buses", "/buses/cuando-salgo", "/estadisticas", "/py", "/datos-abiertos", "/acerca", "/privacidad", "/terminos"];
   for (const c of await listCategories()) urls.push(`/categoria/${c.slug}`);
   for (const d of await listDepartments()) {
     urls.push(`/py/${d.slug}`);

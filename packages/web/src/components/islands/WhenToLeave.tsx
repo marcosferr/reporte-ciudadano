@@ -23,7 +23,7 @@ export default function WhenToLeave() {
   const [hint, setHint] = useState<{ company: number; route: string } | null>(null);
   const [cleared, setCleared] = useState(false);
 
-  // Desde el popup de un bus: /cuando-salgo#linea=22:00d2. Se lee y se borra de la URL (y del historial).
+  // Desde el popup de un bus: /buses/cuando-salgo#linea=22:00d2. Se lee y se borra de la URL (y del historial).
   useEffect(() => {
     const m = /^#linea=(\d+):([0-9a-f]{4})$/i.exec(location.hash);
     if (!m) return;
