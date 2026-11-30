@@ -40,6 +40,20 @@ export function createBuses(media: ReturnType<typeof createStorage>["media"], db
     },
   });
 
+  new sst.aws.Cron("RoutesObserver", {
+    // Lunes 05:00 de Paraguay (UTC-3), después de que VmtCompactor dejó el Parquet del domingo. Ver docs/HISTORICO_VMT.md.
+    schedule: "cron(0 8 ? * MON *)",
+    function: {
+      ...common,
+      handler: "packages/functions/src/routes-observer.handler",
+      timeout: "15 minutes",
+      // Diez días de posiciones en movimiento (unos 4 millones de puntos) en memoria.
+      memory: "3008 MB",
+      retries: 0,
+      permissions: mediaPermissions(media, [{ actions: ["s3:GetObject"], prefixes: ["vmt/positions/"] }]),
+    },
+  });
+
   new sst.aws.Cron("VmtCompactor", {
     // 04:00 de Paraguay (UTC-3): compacta el día anterior.
     schedule: "cron(0 7 * * ? *)",

@@ -300,7 +300,9 @@ export default function BusesMap() {
                   </li>
                 ))}
               </ul>
-              <p className="text-xs text-fg-subtle">Recorridos publicados por el VMT. Algunos están desactualizados.</p>
+              <p className="text-xs text-fg-subtle">
+                {focus.routes.some((r) => r.source === "observed") ? "Algunos ramales se dibujan según el GPS de los buses: lo publicado por el VMT no coincide." : "Recorridos publicados por el VMT."}
+              </p>
             </div>
           ) : (
             <div>

@@ -645,3 +645,36 @@ describe("servicio por línea", () => {
     ]);
   });
 });
+
+describe("recorridos observados en el catálogo", () => {
+  it("usa el observado si el GPS muestra un desvío y agrega los recorridos que el VMT no publicó", async () => {
+    const { buildObservedRoutes, saveObservedRoutes } = await import("../src/observed-store");
+    const { listBusRoutes, getBusRoute } = await import("../src/bus-routes");
+    // 10 km hacia el este por y=0 (en grados, alrededor de -25.3, -57.6): el 0b01 publicado.
+    const DLNG = 1 / (111_320 * Math.cos((-25.3 * Math.PI) / 180)), DLAT = 1 / 111_320;
+    const ll = (x: number, y: number): [number, number] => [-57.6 + x * DLNG, -25.3 + y * DLAT];
+    await sql()`DELETE FROM bus_routes WHERE company_code = 91`;
+    await sql()`INSERT INTO bus_routes (company_code, route_hex, company_name, line, direction, origin, destination, geom)
+      VALUES (91, '0b01', 'OBS SA', '7 - 1', 'ida', 'A', 'B', ST_SetSRID(ST_GeomFromGeoJSON(${JSON.stringify({ type: "MultiLineString", coordinates: [[ll(0, 0), ll(10_000, 0)]] })}), 4326))`;
+    const days = ["2026-11-02", "2026-11-03", "2026-11-04"];
+    const rows = (date: string) => [1, 2, 3, 4].flatMap((bus) => Array.from({ length: 26 }, (_, i) => {
+      const x = i * 400, t = Date.parse(`${date}T10:00:00Z`) + bus * 3 * 3_600_000 + i * 60_000;
+      return [
+        // El 0b01 se desvía por y=600 entre x=3000 y x=5000.
+        { reported_at: t, company_code: 91, bus_id: bus, route_hex: "0b01", line: "7 - 1", lat: ll(x, x > 3000 && x < 5000 ? 600 : 0)[1], lon: ll(x, 0)[0], speed: 25 },
+        // El 0b02 no está publicado: va por y=3000.
+        { reported_at: t, company_code: 91, bus_id: bus + 10, route_hex: "0b02", line: "7 - 2", lat: ll(x, 3000)[1], lon: ll(x, 0)[0], speed: 25 },
+      ];
+    }).flat());
+    const built = await buildObservedRoutes(days, async (d) => rows(d));
+    await saveObservedRoutes(built);
+    const mine = (await listBusRoutes()).filter((f) => f.properties.company === 91);
+    expect(mine.map((f) => [f.properties.route, f.properties.source, f.properties.line, f.properties.companyName])).toEqual([
+      ["0b01", "observed", "7 - 1", "OBS SA"],
+      ["0b02", "observed", "7 - 2", "OBS SA"],
+    ]);
+    const lats = (mine[0].geometry.coordinates as [number, number][]).map((c) => c[1]);
+    expect(Math.max(...lats)).toBeGreaterThan(ll(0, 500)[1]);
+    expect((await getBusRoute(91, "0B02"))?.properties.source).toBe("observed");
+  });
+});
