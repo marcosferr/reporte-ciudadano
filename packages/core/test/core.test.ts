@@ -594,10 +594,40 @@ describe("histórico del VMT", () => {
       ["2026-10-11T12:00:00.000Z", "00d2", 1, 1, 1, 30],
       ["2026-10-12T02:00:00.000Z", "00d2", 1, 1, 1, 20],
     ]);
+    // Por línea: el bus 2 no tiene línea; el 1 cuenta una vez por hora.
+    expect(day.lineActivity().map((a) => [a.hour.toISOString(), a.line, a.buses, a.moving_buses])).toEqual([
+      ["2026-10-11T11:00:00.000Z", "41", 1, 1],
+      ["2026-10-11T12:00:00.000Z", "41", 1, 1],
+      ["2026-10-12T02:00:00.000Z", "41", 1, 1],
+    ]);
     // Volver a compactar el día reemplaza su actividad en vez de duplicarla.
     await saveRouteActivity("2026-10-11", activity);
     await saveRouteActivity("2026-10-11", activity);
     const [{ n }] = await sql()`SELECT count(*)::int AS n FROM bus_route_activity`;
     expect(n).toBe(4);
+  });
+});
+
+describe("servicio por línea", () => {
+  it("promedia los buses por hora y tipo de día, con cero los días sin buses", async () => {
+    const { saveLineActivity, saveRouteActivity } = await import("../src/vmt-history");
+    const { lineService } = await import("../src/bus-stats");
+    const row = (iso: string, moving: number) => ({ hour: new Date(iso), company_code: 77, line: "41", buses: moving, moving_buses: moving });
+    // Lunes 02/11 y martes 03/11 (hábiles) y sábado 07/11 de 2026; 10:00 UTC son las 07:00 de Paraguay.
+    await saveLineActivity("2026-11-02", [row("2026-11-02T10:00:00Z", 6)]);
+    await saveLineActivity("2026-11-03", [row("2026-11-03T13:00:00Z", 1)]);
+    await saveLineActivity("2026-11-07", [row("2026-11-07T10:00:00Z", 3)]);
+    // Los días cuentan desde la actividad por recorrido, que tiene todos los días compactados.
+    for (const d of ["2026-11-02", "2026-11-03", "2026-11-07"]) {
+      await saveRouteActivity(d, [{ hour: new Date(`${d}T12:00:00Z`), company_code: 1, route_hex: "0001", buses: 1, moving_buses: 1, reports: 1, avg_speed: 10 }]);
+    }
+    const s = await lineService({ companyCode: 77, line: "41 - 2" }, 7, new Date("2026-11-08T12:00:00Z"));
+    expect(s.days).toEqual({ habil: 2, sabado: 1, domingo: 0 });
+    // A las 7: 6 buses el lunes y ninguno el martes → 3 en promedio.
+    expect(s.hours).toEqual([
+      { dayType: "habil", hour: 7, buses: 3 },
+      { dayType: "habil", hour: 10, buses: 0.5 },
+      { dayType: "sabado", hour: 7, buses: 3 },
+    ]);
   });
 });

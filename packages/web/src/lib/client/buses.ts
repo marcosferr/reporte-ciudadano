@@ -2,6 +2,7 @@ import { Popup, type ExpressionSpecification, type GeoJSONSource, type Map as ML
 import { timeAgo } from "../format";
 import { trackHeadings, type Track } from "./bus-heading";
 import { LINE_COLORS, lineColor, NO_LINE_COLOR } from "./line-color";
+import { lineSlug } from "@rc/core/bus-lines";
 import { capitalize } from "./transit-format";
 import { fetchLiveBuses, PRIVATE_FETCH, REFRESH_MS, startPolling, type LiveFeed } from "./live-buses";
 
@@ -346,6 +347,13 @@ function popupContent(p: BusProps & { color: string }) {
     when.className = "mt-2 block text-sm font-semibold text-accent";
     when.textContent = "⏱️ ¿Cuándo salgo para esta línea? →";
     root.append(when);
+  }
+  if (p.line) {
+    const page = document.createElement("a");
+    page.href = `/buses/linea/${lineSlug(p.line, p.company, p.route ?? undefined)}`;
+    page.className = "mt-1 block text-sm font-semibold text-accent";
+    page.textContent = "Ver la línea →";
+    root.append(page);
   }
   return {
     root,

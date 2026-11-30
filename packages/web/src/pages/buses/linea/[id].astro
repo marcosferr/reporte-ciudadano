@@ -1,0 +1,110 @@
+---
+import { lineService, type DayType, type HourlyService } from "@rc/core/bus-stats";
+import FavoriteLine from "../../../components/islands/FavoriteLine";
+import LineMap from "../../../components/islands/LineMap";
+import Base from "../../../layouts/Base.astro";
+import { lineColor } from "../../../lib/client/line-color";
+import { capitalize, companyName } from "../../../lib/client/transit-format";
+import { busLines } from "../../../lib/server/buses";
+
+const line = (await busLines()).find((l) => l.id === Astro.params.id);
+if (!line) return Astro.rewrite("/404");
+
+// La página se arma con datos de hasta una hora; los buses en vivo llegan aparte.
+Astro.response.headers.set("Cache-Control", "public, max-age=300, s-maxage=3600");
+
+const service = await lineService({ companyCode: line.companyCode, line: line.line, routeHex: line.routes[0].route }).catch(() => null);
+const company = line.companyName ? companyName(line.companyName) : "Empresa sin nombre";
+const name = line.line ? `Línea ${line.line}` : `Recorrido ${line.routes[0].route}`;
+const color = lineColor(line.line);
+const places = line.places.map(capitalize);
+
+const of = (t: DayType) => (service?.hours ?? []).filter((h) => h.dayType === t);
+const byHour = (rows: HourlyService[]) => Array.from({ length: 24 }, (_, h) => rows.find((r) => r.hour === h)?.buses ?? 0);
+function summary(t: DayType) {
+  const hours = byHour(of(t));
+  const max = Math.max(...hours);
+  if (!service || service.days[t] === 0 || max < 0.5) return null;
+  const active = hours.map((b, h) => (b >= 0.5 ? h : -1)).filter((h) => h >= 0);
+  return { max: Math.round(max), peak: hours.indexOf(max), from: active[0], to: active.at(-1)! + 1, hours };
+}
+const habil = summary("habil"), sabado = summary("sabado"), domingo = summary("domingo");
+const scale = Math.max(1, ...(habil?.hours ?? [0]));
+const fmt = (b: number) => (b < 1 ? b.toFixed(1).replace(".", ",") : String(Math.round(b)));
+---
+<Base title={`${name} · ${company}`} active="colectivos"
+  description={`${name} de ${company}${places.length ? ` (${places.slice(0, 4).join(", ")})` : ""}: recorridos, buses en vivo y cuántos circulan a cada hora.`}>
+  <div class="mx-auto max-w-4xl space-y-6 px-4 py-6">
+    <nav class="flex gap-3 text-sm font-semibold" aria-label="Colectivos">
+      <a href="/buses" class="text-accent">← Mapa en vivo</a>
+      <a href="/buses/lineas" class="text-accent">Todas las líneas</a>
+    </nav>
+    <header class="flex flex-wrap items-center gap-4">
+      <span class="inline-flex h-14 min-w-14 items-center justify-center rounded-xl px-2 text-2xl font-bold text-white" style={`background:${color}`} aria-hidden="true">{line.line ?? "?"}</span>
+      <div class="min-w-0 flex-1">
+        <h1 class="text-3xl font-extrabold">{name}</h1>
+        <p class="text-fg-muted">{company}{places.length > 0 && ` · ${places.slice(0, 5).join(" · ")}`}</p>
+      </div>
+      <div class="flex gap-2">
+        <FavoriteLine client:only="react" id={line.id} name={name} />
+        <a class="btn btn-ghost ring-1 ring-line" href={`/buses#linea=${line.id}`}>Ver en el mapa</a>
+      </div>
+    </header>
+
+    <LineMap client:only="react" companyCode={line.companyCode} line={line.line} routes={line.routes.map((r) => ({ route: r.route, coords: r.coords }))} />
+
+    <section aria-labelledby="ramales" class="space-y-2">
+      <h2 id="ramales" class="text-xl font-bold">Ramales ({line.routes.length})</h2>
+      <ul class="divide-y divide-line rounded-2xl bg-surface ring-1 ring-line">
+        {line.routes.map((r) => (
+          <li class="flex items-center justify-between gap-3 px-4 py-3">
+            <div class="min-w-0">
+              <p class="font-semibold">{r.line ?? `Recorrido ${r.route}`}{r.direction && <span class="font-normal text-fg-subtle"> · {r.direction}</span>}</p>
+              <p class="truncate text-sm text-fg-subtle">{r.from && r.to ? `${capitalize(r.from)} → ${capitalize(r.to)}` : "Extremos no publicados"}</p>
+            </div>
+            <a class="shrink-0 text-sm font-semibold text-accent" href={`/buses/cuando-salgo#linea=${r.companyCode}:${r.route}`}>⏱️ ¿Cuándo salgo?</a>
+          </li>
+        ))}
+      </ul>
+      <p class="text-xs text-fg-subtle">Recorridos publicados por el VMT. Algunos están desactualizados: el mapa en vivo muestra por dónde van los buses de verdad.</p>
+    </section>
+
+    <section aria-labelledby="servicio" class="space-y-3">
+      <h2 id="servicio" class="text-xl font-bold">¿Cuántos buses circulan?</h2>
+      {!habil && !sabado && !domingo ? (
+        <p class="text-fg-muted">Todavía no hay datos de servicio de esta línea.</p>
+      ) : (
+        <>
+          <ul class="grid gap-3 sm:grid-cols-3">
+            {([["Día hábil", habil], ["Sábado", sabado], ["Domingo", domingo]] as const).map(([label, s]) => (
+              <li class="card p-4">
+                <p class="text-sm font-semibold text-fg-muted">{label}</p>
+                {s ? (
+                  <>
+                    <p class="text-2xl font-bold">Hasta {s.max} {s.max === 1 ? "bus" : "buses"}</p>
+                    <p class="text-sm text-fg-subtle">a la vez, a las {s.peak} h · servicio de {s.from} a {s.to} h</p>
+                  </>
+                ) : <p class="text-fg-subtle">Sin servicio registrado</p>}
+              </li>
+            ))}
+          </ul>
+          {habil && (
+            <figure class="card p-4">
+              <figcaption class="mb-3 text-sm font-semibold text-fg-muted">Buses en movimiento a cada hora de un día hábil (promedio)</figcaption>
+              <ol class="flex h-40 items-end gap-0.5" aria-label="Buses por hora en día hábil">
+                {habil.hours.map((b, h) => (
+                  <li class="flex h-full flex-1 flex-col justify-end" title={`${h} h: ${fmt(b)} buses`}>
+                    <span class="sr-only">{h} h: {fmt(b)} buses</span>
+                    <span class="block rounded-t" style={`height:${(b / scale) * 100}%;background:${color}`} aria-hidden="true"></span>
+                  </li>
+                ))}
+              </ol>
+              <div class="mt-1 flex justify-between text-xs text-fg-subtle" aria-hidden="true"><span>0 h</span><span>6 h</span><span>12 h</span><span>18 h</span><span>23 h</span></div>
+            </figure>
+          )}
+          <p class="text-xs text-fg-subtle">Promedio de los últimos 28 días con el GPS del VMT. Un bus con el GPS apagado no aparece.</p>
+        </>
+      )}
+    </section>
+  </div>
+</Base>

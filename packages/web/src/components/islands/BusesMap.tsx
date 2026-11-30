@@ -7,6 +7,7 @@ import type { LngLat } from "@rc/core/geo";
 import { nearbyArea, nearbyArrivals, type NearbyArea, type NearbyLine, type Tracks } from "@rc/core/nearby";
 import { KIND_LABEL, searchPlaces, type Place, type PlaceIndex } from "@rc/core/place-search";
 import { busLayer, whenToLeaveHref } from "../../lib/client/buses";
+import { FAVORITES_EVENT, getFavoriteLines } from "../../lib/client/favorites";
 import { lineColor } from "../../lib/client/line-color";
 import { toLiveBus, type LiveFeed } from "../../lib/client/live-buses";
 import { ASU_BOUNDS, BASEMAP_STYLE, collapseAttribution } from "../../lib/client/map";
@@ -38,10 +39,33 @@ export default function BusesMap() {
   const areaRef = useRef<NearbyArea | null>(null);
   const tracksRef = useRef<Tracks>(new Map());
   const gpsRef = useRef(false);
+  const [favorites, setFavorites] = useState<string[]>([]);
+  // /buses#linea=41-nanduti-sa abre el mapa con esa línea elegida (desde la página de la línea).
+  const wantedRef = useRef<string | null>(null);
 
   const lines = useMemo(() => (catalog ? lineIndex(catalog) : []), [catalog]);
   const foundLines = useMemo(() => searchLines(lines, query, 6), [lines, query]);
   const foundPlaces = useMemo(() => (places && query.trim().length >= 3 ? searchPlaces(places, query, 4) : []), [places, query]);
+
+  useEffect(() => {
+    const read = () => setFavorites(getFavoriteLines());
+    read();
+    window.addEventListener(FAVORITES_EVENT, read);
+    const m = /^#linea=([\w-]+)$/.exec(location.hash);
+    if (m) {
+      wantedRef.current = m[1];
+      history.replaceState(null, "", location.pathname + location.search);
+    }
+    return () => window.removeEventListener(FAVORITES_EVENT, read);
+  }, []);
+
+  useEffect(() => {
+    const id = wantedRef.current;
+    if (!id || !lines.length || !layerRef.current) return;
+    const l = lines.find((x) => x.id === id);
+    wantedRef.current = null;
+    if (l) setFocus(l);
+  }, [lines, feed === null]);
 
   useEffect(() => {
     loadCatalog().then(({ catalog }) => (catalog ? setCatalog(catalog) : setCatalogError(true)));
@@ -208,6 +232,13 @@ export default function BusesMap() {
           <a href="/buses/cuando-salgo" className="flex shrink-0 items-center rounded-xl bg-surface px-3 py-1.5 text-xs font-semibold text-fg-muted shadow ring-1 ring-line">
             <span aria-hidden>⏱️</span>&nbsp;¿Cuándo salgo?
           </a>
+          <a href="/buses/lineas" className="flex shrink-0 items-center rounded-xl bg-surface px-3 py-1.5 text-xs font-semibold text-fg-muted shadow ring-1 ring-line">Líneas</a>
+          {favorites.map((id) => lines.find((l) => l.id === id)).filter((l): l is LineEntry => !!l).map((l) => (
+            <button key={l.id} onClick={() => pickLine(l)} aria-pressed={focus?.id === l.id} title={l.companyName ? companyName(l.companyName) : undefined}
+              className={`flex shrink-0 items-center gap-1 rounded-xl px-2 py-1 text-xs font-semibold shadow ring-1 ${focus?.id === l.id ? "bg-brand-600 text-white ring-transparent" : "bg-surface text-fg-muted ring-line"}`}>
+              <span aria-hidden>★</span><LineBadge line={l.line} small /><span className="sr-only">Línea favorita {l.line}</span>
+            </button>
+          ))}
         </div>
       </div>
 
@@ -230,7 +261,10 @@ export default function BusesMap() {
                     {liveCount === null ? "Buscando buses…" : liveCount === 0 ? "Sin buses en vivo ahora" : `${liveCount} ${liveCount === 1 ? "bus" : "buses"} en vivo`}
                   </p>
                 </div>
-                <button className="btn-ghost shrink-0 text-sm" onClick={() => setFocus(null)}>Ver todas</button>
+                <div className="flex shrink-0 flex-col items-end gap-1">
+                  <a className="text-sm font-semibold text-accent" href={`/buses/linea/${focus.id}`}>Ver línea →</a>
+                  <button className="text-sm text-fg-muted underline" onClick={() => setFocus(null)}>Ver todas</button>
+                </div>
               </div>
               <ul className="space-y-1" aria-label="Ramales">
                 {focus.routes.map((r) => (
@@ -300,9 +334,9 @@ export default function BusesMap() {
 const isMulti = (c: LngLat[] | LngLat[][]): c is LngLat[][] => Array.isArray(c[0]?.[0]);
 const pointsOf = (c: LngLat[] | LngLat[][]): LngLat[] => (isMulti(c) ? c.flat() : c);
 
-function LineBadge({ line, large = false }: { line: string | null; large?: boolean }) {
+function LineBadge({ line, large = false, small = false }: { line: string | null; large?: boolean; small?: boolean }) {
   return (
-    <span className={`inline-flex shrink-0 items-center justify-center rounded-lg font-bold text-white ${large ? "h-11 min-w-11 px-2 text-lg" : "h-8 min-w-8 px-1.5 text-sm"}`}
+    <span className={`inline-flex shrink-0 items-center justify-center rounded-lg font-bold text-white ${large ? "h-11 min-w-11 px-2 text-lg" : small ? "h-6 min-w-6 px-1 text-xs" : "h-8 min-w-8 px-1.5 text-sm"}`}
       style={{ background: lineColor(line) }}>
       {line ?? "?"}
     </span>

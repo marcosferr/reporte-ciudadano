@@ -1,11 +1,13 @@
 import { listChildren, listDepartments } from "@rc/core/areas";
 import { listCategories } from "@rc/core/categories";
 import type { APIRoute } from "astro";
+import { busLines } from "../lib/server/buses";
 import { config } from "../lib/server/config";
 
 export const GET: APIRoute = async () => {
-  const urls = ["/", "/reportar", "/buses", "/buses/cuando-salgo", "/estadisticas", "/py", "/datos-abiertos", "/acerca", "/privacidad", "/terminos"];
+  const urls = ["/", "/reportar", "/buses", "/buses/cuando-salgo", "/buses/lineas", "/estadisticas", "/py", "/datos-abiertos", "/acerca", "/privacidad", "/terminos"];
   for (const c of await listCategories()) urls.push(`/categoria/${c.slug}`);
+  for (const l of await busLines().catch(() => [])) urls.push(`/buses/linea/${l.id}`);
   for (const d of await listDepartments()) {
     urls.push(`/py/${d.slug}`);
     for (const di of await listChildren(d.id)) urls.push(`/py/${d.slug}/${di.slug}`);
