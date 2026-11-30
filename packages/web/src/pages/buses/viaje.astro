@@ -1,0 +1,15 @@
+---
+import TripPlanner from "../../components/islands/TripPlanner";
+import Base from "../../layouts/Base.astro";
+---
+<Base title="¿Cómo llego en colectivo?" active="colectivos"
+  description="Planificá tu viaje en colectivo en el área metropolitana de Asunción: líneas directas o con un trasbordo, caminatas y el próximo bus en vivo.">
+  <div class="mx-auto max-w-6xl space-y-4 px-4 py-6">
+    <div>
+      <a href="/buses" class="text-sm font-semibold text-accent">← Colectivos</a>
+      <h1 class="text-3xl font-extrabold">¿Cómo llego?</h1>
+    </div>
+    <TripPlanner client:only="react" />
+    <p class="text-xs text-fg-subtle">Recorridos: VMT/MOPC, corregidos con el GPS de los buses. Es una estimación.</p>
+  </div>
+</Base>
