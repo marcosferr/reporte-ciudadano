@@ -10,6 +10,7 @@
  * Si una fuente falla, quedan sus lugares del día anterior.
  */
 import { createHash } from "node:crypto";
+import type { TransactionSql } from "postgres";
 import type { ItinerariesSnapshot } from "./bus-routes";
 import { sql } from "./db";
 import { normSearch, type PlaceKind, type PlaceRow, type PlacesFile } from "./place-search";
@@ -144,9 +145,7 @@ export async function syncLandmarks({ retryMs = OVERPASS_RETRY_MS, deadline }: {
   return { landmarks: rows.length };
 }
 
-type Tx = Parameters<Parameters<ReturnType<typeof sql>["begin"]>[0]>[0];
-
-async function replace(source: string, rows: { source_id: string; name: string; kind: PlaceKind; lng: number; lat: number; alt: string[] }[], also?: (tx: Tx) => Promise<void>) {
+async function replace(source: string, rows: { source_id: string; name: string; kind: PlaceKind; lng: number; lat: number; alt: string[] }[], also?: (tx: TransactionSql) => Promise<void>) {
   await sql().begin(async (tx) => {
     await also?.(tx);
     await tx`DELETE FROM places WHERE source = ${source}`;
