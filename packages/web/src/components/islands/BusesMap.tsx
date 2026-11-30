@@ -253,6 +253,9 @@ export default function BusesMap() {
           <a href="/buses/cuando-salgo" className="flex shrink-0 items-center rounded-xl bg-surface px-3 py-1.5 text-xs font-semibold text-fg-muted shadow ring-1 ring-line">
             <span aria-hidden>⏱️</span>&nbsp;¿Cuándo salgo?
           </a>
+          <a href="/buses/viaje" className="flex shrink-0 items-center rounded-xl bg-surface px-3 py-1.5 text-xs font-semibold text-fg-muted shadow ring-1 ring-line">
+            <span aria-hidden>🧭</span>&nbsp;¿Cómo llego?
+          </a>
           <a href="/buses/lineas" className="flex shrink-0 items-center rounded-xl bg-surface px-3 py-1.5 text-xs font-semibold text-fg-muted shadow ring-1 ring-line">Líneas</a>
           {favorites.map((id) => lines.find((l) => l.id === id)).filter((l): l is LineEntry => !!l).map((l) => (
             <button key={l.id} onClick={() => pickLine(l)} aria-pressed={focus?.id === l.id} title={l.companyName ? companyName(l.companyName) : undefined}
