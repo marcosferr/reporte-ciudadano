@@ -24,6 +24,9 @@ importers:
 
   packages/core:
     dependencies:
+      hyparquet:
+        specifier: 1.31.1
+        version: 1.31.1
       hyparquet-writer:
         specifier: 0.16.10
         version: 0.16.10
@@ -46,9 +49,6 @@ importers:
       '@types/node':
         specifier: ^24.0.0
         version: 24.19.0
-      hyparquet:
-        specifier: 1.31.1
-        version: 1.31.1
       tsx:
         specifier: ^4.20.0
         version: 4.23.15

@@ -4,6 +4,7 @@
  */
 import type { CatalogFeature } from "./bus-catalog";
 import { sql } from "./db";
+import type { LngLat } from "./geo";
 import { vmt, vmtTry, type VmtCompany, type VmtItinerary } from "./vmt";
 
 // Los recorridos de una empresa grande pesan cientos de KB y el prototipo llega a tardar más de 15 s en armarlos.
@@ -16,7 +17,7 @@ export const CATALOG_TOLERANCE_DEG = 0.00003;
 export interface BusRoute {
   type: "Feature";
   geometry: { type: "MultiLineString"; coordinates: [number, number][][] };
-  properties: { line: string | null; direction: string | null; from: string | null; to: string | null };
+  properties: { line: string | null; direction: string | null; from: string | null; to: string | null; source?: "declared" | "observed" };
 }
 
 /** Respuesta cruda de `/itinerarios` por empresa, para el historial de recorridos (ver vmt-history.ts). */
@@ -104,17 +105,54 @@ export async function syncBusRoutesIfEmpty(opts: SyncOptions = {}): Promise<bool
   return true;
 }
 
+/**
+ * Recorridos observados que se usan en lugar del publicado (o además, si el VMT no publicó ese recorrido). Solo los
+ * plausibles: un desvío no puede achicar a la mitad ni duplicar el recorrido, uno armado de cero no puede ser mucho
+ * más largo que el publicado y uno sin publicado no puede pasar de 70 km (sería un bus que siguió de largo).
+ */
+const USABLE_OBSERVED = (s: ReturnType<typeof sql>) => s`
+  SELECT o.* FROM bus_routes_observed o LEFT JOIN bus_routes d USING (company_code, route_hex)
+  WHERE (o.kind = 'patched' AND o.detours > 0 AND d.geom IS NOT NULL
+         AND ST_Length(o.geom::geography) BETWEEN 0.5 * ST_Length(d.geom::geography) AND 2 * ST_Length(d.geom::geography))
+     OR (o.kind = 'rebuilt' AND d.geom IS NOT NULL AND ST_Length(o.geom::geography) <= 1.5 * ST_Length(d.geom::geography) + 5000)
+     OR (o.kind = 'rebuilt' AND d.geom IS NULL AND ST_Length(o.geom::geography) <= 70000)`;
+
+/**
+ * Todos los recorridos: el publicado o, si el GPS muestra otro camino, el observado. Las empresas de los recorridos
+ * que el VMT no publicó salen de otro recorrido suyo.
+ */
+const ALL_ROUTES = (s: ReturnType<typeof sql>) => s`
+  WITH obs AS (${USABLE_OBSERVED(s)}),
+  names AS (SELECT DISTINCT ON (company_code) company_code, company_name FROM bus_routes ORDER BY company_code, company_name NULLS LAST)
+  SELECT r.company_code, r.route_hex, r.company_name, r.line, r.direction, r.origin, r.destination,
+    COALESCE(ST_Multi(o.geom), r.geom) AS geom, CASE WHEN o.geom IS NULL THEN 'declared' ELSE 'observed' END AS source
+  FROM bus_routes r LEFT JOIN obs o USING (company_code, route_hex)
+  UNION ALL
+  SELECT o.company_code, o.route_hex, n.company_name, o.line, NULL, NULL, NULL, ST_Multi(o.geom), 'observed'
+  FROM obs o LEFT JOIN names n USING (company_code)
+  WHERE NOT EXISTS (SELECT 1 FROM bus_routes r WHERE r.company_code = o.company_code AND r.route_hex = o.route_hex)`;
+
 /** Recorrido de un bus: su `route` es el `ruta_hex` de uno de los itinerarios de su empresa. */
 export async function getBusRoute(companyCode: number, route: string): Promise<BusRoute | null> {
-  const [row] = await sql()<{ geometry: BusRoute["geometry"]; line: string | null; direction: string | null; origin: string | null; destination: string | null }[]>`
-    SELECT ST_AsGeoJSON(geom, 6)::json AS geometry, line, direction, origin, destination
-    FROM bus_routes WHERE company_code = ${companyCode} AND route_hex = ${route.toLowerCase()}`;
+  const s = sql();
+  const [row] = await s<{ geometry: BusRoute["geometry"]; line: string | null; direction: string | null; origin: string | null; destination: string | null; source: "declared" | "observed" }[]>`
+    SELECT ST_AsGeoJSON(geom, 6)::json AS geometry, line, direction, origin, destination, source
+    FROM (${ALL_ROUTES(s)}) r WHERE company_code = ${companyCode} AND route_hex = ${route.toLowerCase()}`;
   if (!row) return null;
   return {
     type: "Feature",
     geometry: row.geometry,
-    properties: { line: row.line, direction: row.direction, from: row.origin, to: row.destination },
+    properties: { line: row.line, direction: row.direction, from: row.origin, to: row.destination, ...(row.source === "observed" ? { source: "observed" as const } : {}) },
   };
+}
+
+/** El recorrido tal como lo publica el VMT (para comparar con el observado en la página de la línea). */
+export async function declaredRoutes(companyCode: number, routes: string[]): Promise<{ route: string; coords: LngLat[][] }[]> {
+  if (!routes.length) return [];
+  const rows = await sql()<{ route_hex: string; geometry: { coordinates: LngLat[][] } }[]>`
+    SELECT route_hex, ST_AsGeoJSON(ST_Simplify(geom, ${CATALOG_TOLERANCE_DEG}, true), 5)::json AS geometry
+    FROM bus_routes WHERE company_code = ${companyCode} AND route_hex = ANY(${routes.map((r) => r.toLowerCase())})`;
+  return rows.map((r) => ({ route: r.route_hex, coords: r.geometry.coordinates }));
 }
 
 /**
@@ -124,10 +162,11 @@ export async function getBusRoute(companyCode: number, route: string): Promise<B
  * de viaje.
  */
 export async function listBusRoutes(): Promise<CatalogFeature[]> {
-  const rows = await sql()<{ company_code: number; route_hex: string; company_name: string | null; line: string | null; direction: string | null; origin: string | null; destination: string | null; geometry: CatalogFeature["geometry"] }[]>`
-    SELECT company_code, route_hex, company_name, line, direction, origin, destination,
+  const s = sql();
+  const rows = await s<{ company_code: number; route_hex: string; company_name: string | null; line: string | null; direction: string | null; origin: string | null; destination: string | null; source: "declared" | "observed"; geometry: CatalogFeature["geometry"] }[]>`
+    SELECT company_code, route_hex, company_name, line, direction, origin, destination, source,
       ST_AsGeoJSON(CASE WHEN ST_NumGeometries(g) = 1 THEN ST_GeometryN(g, 1) ELSE g END, 5)::json AS geometry
-    FROM (SELECT *, ST_Simplify(geom, ${CATALOG_TOLERANCE_DEG}, true) AS g FROM bus_routes) r
+    FROM (SELECT *, ST_Simplify(geom, ${CATALOG_TOLERANCE_DEG}, true) AS g FROM (${ALL_ROUTES(s)}) a) r
     ORDER BY company_code, route_hex`;
   return rows.map((r) => ({
     type: "Feature",
@@ -135,6 +174,7 @@ export async function listBusRoutes(): Promise<CatalogFeature[]> {
     properties: {
       company: r.company_code, companyName: r.company_name, route: r.route_hex,
       line: r.line, direction: r.direction, from: r.origin, to: r.destination,
+      ...(r.source === "observed" ? { source: "observed" as const } : {}),
     },
   }));
 }

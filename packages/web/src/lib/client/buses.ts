@@ -13,7 +13,7 @@ interface BusProps {
 }
 // `heading`: rumbo del bus (bus-heading.ts); sin él, el bus no lleva flecha.
 interface Bus { type: "Feature"; geometry: { type: "Point"; coordinates: [number, number] }; properties: BusProps & { color: string } }
-interface Route { type: "Feature"; geometry: GeoJSON.Geometry; properties: { line: string | null; direction: string | null; from: string | null; to: string | null } }
+interface Route { type: "Feature"; geometry: GeoJSON.Geometry; properties: { line: string | null; direction: string | null; from: string | null; to: string | null; source?: "declared" | "observed" } }
 
 // Cada bus avanza de a poco hasta su última posición durante todo el intervalo, así el mapa se ve en movimiento
 // sin pedir datos más seguido (los buses reportan cada ~10 s). Se redibuja ~12 veces por segundo, no en cada frame.
@@ -365,7 +365,7 @@ function popupContent(p: BusProps & { color: string }) {
       }
       // El VMT a veces no manda los extremos o el sentido.
       const ends = r.from && r.to ? `De ${capitalize(r.from)} a ${capitalize(r.to)}` : null;
-      route.textContent = [ends, r.direction].filter(Boolean).join(" · ");
+      route.textContent = [ends, r.direction, r.source === "observed" ? "recorrido según el GPS" : null].filter(Boolean).join(" · ");
     },
   };
 }

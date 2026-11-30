@@ -20,6 +20,12 @@ export async function putParquet(key: string, body: ArrayBuffer) {
   await s3.send(new PutObjectCommand({ Bucket: bucket(), Key: key, Body: new Uint8Array(body), ContentType: "application/vnd.apache.parquet" }));
 }
 
+export async function getBytes(key: string): Promise<ArrayBuffer> {
+  const obj = await s3.send(new GetObjectCommand({ Bucket: bucket(), Key: key }));
+  const bytes = await obj.Body!.transformToByteArray();
+  return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+}
+
 export async function listKeys(prefix: string): Promise<string[]> {
   const keys: string[] = [];
   let token: string | undefined;

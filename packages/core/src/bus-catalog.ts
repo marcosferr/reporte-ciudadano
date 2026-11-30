@@ -11,6 +11,8 @@ import { angleDiff, bearingAt, inBBox, makeFrame, nearProjections, preparePolyli
 export interface CatalogProps {
   company: number; companyName: string | null; route: string;
   line: string | null; direction: string | null; from: string | null; to: string | null;
+  /** "observed": el trazado sale del GPS (observed-routes.ts) porque el publicado por el VMT no coincide. */
+  source?: "declared" | "observed";
 }
 export interface CatalogFeature {
   type: "Feature";
@@ -27,6 +29,7 @@ export const routeKey = (companyCode: number, route: string): RouteKey => `${com
 export interface CatalogRoute {
   key: RouteKey; companyCode: number; companyName: string | null; route: string;
   line: string | null; direction: string | null; from: string | null; to: string | null;
+  source: "declared" | "observed";
   coords: LngLat[] | LngLat[][];
   path: Polyline;
 }
@@ -65,7 +68,7 @@ export function buildCatalog(file: CatalogFile): Catalog {
     routes.set(key, {
       // El VMT a veces manda la línea vacía en lugar de null.
       key, companyCode: p.company, companyName: p.companyName?.trim() || null, route: p.route.toLowerCase(),
-      line: p.line?.trim() || null, direction: p.direction, from: p.from, to: p.to,
+      line: p.line?.trim() || null, direction: p.direction, from: p.from, to: p.to, source: p.source ?? "declared",
       coords, path: preparePolyline(frame, coords),
     });
   }

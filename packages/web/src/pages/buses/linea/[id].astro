@@ -1,4 +1,5 @@
 ---
+import { declaredRoutes } from "@rc/core/bus-routes";
 import { lineService, type DayType, type HourlyService } from "@rc/core/bus-stats";
 import FavoriteLine from "../../../components/islands/FavoriteLine";
 import LineMap from "../../../components/islands/LineMap";
@@ -14,6 +15,8 @@ if (!line) return Astro.rewrite("/404");
 Astro.response.headers.set("Cache-Control", "public, max-age=300, s-maxage=3600");
 
 const service = await lineService({ companyCode: line.companyCode, line: line.line, routeHex: line.routes[0].route }).catch(() => null);
+const observed = line.routes.filter((r) => r.source === "observed");
+const declared = await declaredRoutes(line.companyCode, observed.map((r) => r.route)).catch(() => []);
 const company = line.companyName ? companyName(line.companyName) : "Empresa sin nombre";
 const name = line.line ? `Línea ${line.line}` : `Recorrido ${line.routes[0].route}`;
 const color = lineColor(line.line);
@@ -51,7 +54,12 @@ const fmt = (b: number) => (b < 1 ? b.toFixed(1).replace(".", ",") : String(Math
       </div>
     </header>
 
-    <LineMap client:only="react" companyCode={line.companyCode} line={line.line} routes={line.routes.map((r) => ({ route: r.route, coords: r.coords }))} />
+    <LineMap client:only="react" companyCode={line.companyCode} line={line.line} routes={line.routes.map((r) => ({ route: r.route, coords: r.coords }))} declared={declared} />
+    {observed.length > 0 && (
+      <p class="rounded-xl bg-accent-soft px-4 py-3 text-sm">
+        <strong>{observed.length === line.routes.length ? "Los recorridos" : `${observed.length} de ${line.routes.length} ramales`} se muestran según el GPS de los buses</strong>: lo que publica el VMT no coincide con por dónde van. Podés ver el oficial punteado en el mapa.
+      </p>
+    )}
 
     <section aria-labelledby="ramales" class="space-y-2">
       <h2 id="ramales" class="text-xl font-bold">Ramales ({line.routes.length})</h2>
@@ -59,14 +67,14 @@ const fmt = (b: number) => (b < 1 ? b.toFixed(1).replace(".", ",") : String(Math
         {line.routes.map((r) => (
           <li class="flex items-center justify-between gap-3 px-4 py-3">
             <div class="min-w-0">
-              <p class="font-semibold">{r.line ?? `Recorrido ${r.route}`}{r.direction && <span class="font-normal text-fg-subtle"> · {r.direction}</span>}</p>
+              <p class="font-semibold">{r.line ?? `Recorrido ${r.route}`}{r.direction && <span class="font-normal text-fg-subtle"> · {r.direction}</span>}{r.source === "observed" && <span class="chip ml-2 align-middle">Según el GPS</span>}</p>
               <p class="truncate text-sm text-fg-subtle">{r.from && r.to ? `${capitalize(r.from)} → ${capitalize(r.to)}` : "Extremos no publicados"}</p>
             </div>
             <a class="shrink-0 text-sm font-semibold text-accent" href={`/buses/cuando-salgo#linea=${r.companyCode}:${r.route}`}>⏱️ ¿Cuándo salgo?</a>
           </li>
         ))}
       </ul>
-      <p class="text-xs text-fg-subtle">Recorridos publicados por el VMT. Algunos están desactualizados: el mapa en vivo muestra por dónde van los buses de verdad.</p>
+      <p class="text-xs text-fg-subtle">Los recorridos son los que publica el VMT, salvo los marcados “según el GPS”: esos salen de por dónde fueron los buses en los últimos 10 días.</p>
     </section>
 
     <section aria-labelledby="servicio" class="space-y-3">
