@@ -64,6 +64,14 @@ export async function syncStops(snapshot: ItinerariesSnapshot, opts: { deadline?
   const ids = snapshot.companies.flatMap((c) => (c.itineraries ?? []) as { id_itinerario?: number; vigente?: boolean | null }[])
     .filter((i) => typeof i.id_itinerario === "number" && i.vigente !== false)
     .map((i) => i.id_itinerario!);
+  // Itinerario → recorrido, para saber qué recorridos pasan por cada parada.
+  const routeOf = new Map<number, { company_code: number; route_hex: string }>();
+  for (const c of snapshot.companies) {
+    for (const i of (c.itineraries ?? []) as { id_itinerario?: number; ruta_hex?: string }[]) {
+      if (typeof i.id_itinerario === "number" && i.ruta_hex) routeOf.set(i.id_itinerario, { company_code: c.code, route_hex: i.ruta_hex.toLowerCase() });
+    }
+  }
+  const links = new Map<string, { stop_id: string; company_code: number; route_hex: string }>();
   const queue = [...new Set(ids)];
   const total = queue.length;
   // Por id: el VMT repite la misma parada en cada recorrido que pasa por ahí.
@@ -84,13 +92,19 @@ export async function syncStops(snapshot: ItinerariesSnapshot, opts: { deadline?
         const name = s.nombre?.trim();
         if (!name || GENERIC_STOP.test(normSearch(name)) || !Number.isFinite(s.latitud) || !Number.isFinite(s.longitud)) continue;
         rows.set(String(s.id), { source_id: String(s.id), name, lng: s.longitud, lat: s.latitud });
+        const route = routeOf.get(id);
+        if (route) links.set(`${s.id}|${route.company_code}|${route.route_hex}`, { stop_id: String(s.id), ...route });
       }
     }
   }
   await Promise.all(Array.from({ length: CONCURRENCY }, worker));
   // Con la mitad de los recorridos sin paradas, se conservan las del día anterior.
   if (!rows.size || failed > total / 2) throw new Error(`VMT: paradas de ${failed} de ${total} recorridos sin respuesta`);
-  await replace("vmt", [...rows.values()].map((r) => ({ ...r, kind: "stop" as const, alt: [] as string[] })));
+  await replace("vmt", [...rows.values()].map((r) => ({ ...r, kind: "stop" as const, alt: [] as string[] })), async (tx) => {
+    await tx`DELETE FROM bus_stop_routes`;
+    const all = [...links.values()];
+    for (let i = 0; i < all.length; i += 1000) await tx`INSERT INTO bus_stop_routes ${tx(all.slice(i, i + 1000))}`;
+  });
   return { stops: rows.size, failed };
 }
 
@@ -130,8 +144,11 @@ export async function syncLandmarks({ retryMs = OVERPASS_RETRY_MS, deadline }: {
   return { landmarks: rows.length };
 }
 
-async function replace(source: string, rows: { source_id: string; name: string; kind: PlaceKind; lng: number; lat: number; alt: string[] }[]) {
+type Tx = Parameters<Parameters<ReturnType<typeof sql>["begin"]>[0]>[0];
+
+async function replace(source: string, rows: { source_id: string; name: string; kind: PlaceKind; lng: number; lat: number; alt: string[] }[], also?: (tx: Tx) => Promise<void>) {
   await sql().begin(async (tx) => {
+    await also?.(tx);
     await tx`DELETE FROM places WHERE source = ${source}`;
     await tx`
       INSERT INTO places (source, source_id, kind, name, alt_names, geom)
@@ -156,21 +173,22 @@ export async function syncPlaces(snapshot: ItinerariesSnapshot, opts: { deadline
  * recorrido), sin los nombres de ruta que se repiten a lo largo de kilómetros.
  */
 export async function listPlaces(): Promise<PlacesFile> {
-  const rows = await sql()<{ name: string; kind: PlaceKind; lng: number; lat: number; alt_names: string[] }[]>`
+  const rows = await sql()<{ name: string; kind: PlaceKind; lng: number; lat: number; alt_names: string[]; id: string | null }[]>`
     WITH cells AS (
       SELECT name, kind, geom, alt_names, source_id,
         round(ST_X(geom) / ${SAME_STOP_DEG}) AS cx, round(ST_Y(geom) / ${SAME_STOP_DEG}) AS cy
       FROM places WHERE kind = 'stop'
     ), stops AS (
-      SELECT DISTINCT ON (name, cx, cy) name, kind, geom, alt_names FROM cells ORDER BY name, cx, cy, source_id
+      SELECT DISTINCT ON (name, cx, cy) name, kind, geom, alt_names, source_id FROM cells ORDER BY name, cx, cy, source_id
     ), named AS (
       SELECT *, count(*) OVER (PARTITION BY name) AS n FROM stops
     )
-    SELECT name, kind, round(ST_X(geom)::numeric, 5)::float8 AS lng, round(ST_Y(geom)::numeric, 5)::float8 AS lat, alt_names
-    FROM (SELECT name, kind, geom, alt_names FROM named WHERE n <= ${MAX_STOPS_PER_NAME}
-          UNION ALL SELECT name, kind, geom, alt_names FROM places WHERE kind <> 'stop') p
+    SELECT name, kind, round(ST_X(geom)::numeric, 5)::float8 AS lng, round(ST_Y(geom)::numeric, 5)::float8 AS lat, alt_names, id
+    FROM (SELECT name, kind, geom, alt_names, source_id AS id FROM named WHERE n <= ${MAX_STOPS_PER_NAME}
+          UNION ALL SELECT name, kind, geom, alt_names, NULL FROM places WHERE kind <> 'stop') p
     ORDER BY kind, name, lng, lat`;
-  const places: PlaceRow[] = rows.map((r) => (r.alt_names.length ? [r.name, r.lng, r.lat, r.kind, r.alt_names] : [r.name, r.lng, r.lat, r.kind]));
+  const places: PlaceRow[] = rows.map((r) =>
+    r.id ? [r.name, r.lng, r.lat, r.kind, r.alt_names, r.id] : r.alt_names.length ? [r.name, r.lng, r.lat, r.kind, r.alt_names] : [r.name, r.lng, r.lat, r.kind]);
   const version = createHash("sha256").update(JSON.stringify(places)).digest("base64url").slice(0, 12);
   return { version, places };
 }

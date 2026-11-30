@@ -5,8 +5,11 @@
  * conocidas ("BCP" = "Banco Central del Paraguay"). No importa `db.ts`: lo usa el navegador.
  */
 
-/** Un lugar del índice: [nombre, lng, lat, tipo, otros nombres]. Así el archivo pesa la mitad que con objetos. */
-export type PlaceRow = [name: string, lng: number, lat: number, kind: PlaceKind, alt?: string[]];
+/**
+ * Un lugar del índice: [nombre, lng, lat, tipo, otros nombres, id de la parada en el VMT]. Así el archivo pesa la
+ * mitad que con objetos. Las paradas llevan su id (y la lista de otros nombres vacía) para abrir su página.
+ */
+export type PlaceRow = [name: string, lng: number, lat: number, kind: PlaceKind, alt?: string[], id?: string];
 export interface PlacesFile { version: string; places: PlaceRow[] }
 
 export type PlaceKind =
@@ -54,15 +57,15 @@ export function normSearch(s: string): string {
     .split(" ").map((w) => ABBREVIATIONS[w] ?? w).join(" ");
 }
 
-export interface Place { name: string; lng: number; lat: number; kind: PlaceKind }
+export interface Place { name: string; lng: number; lat: number; kind: PlaceKind; id?: string }
 export interface PlaceIndex { version: string; entries: { place: Place; text: string; words: string[] }[] }
 
 export function buildPlaceIndex(file: PlacesFile): PlaceIndex {
   return {
     version: file.version,
-    entries: file.places.map(([name, lng, lat, kind, alt]) => {
+    entries: file.places.map(([name, lng, lat, kind, alt, id]) => {
       const text = normSearch([name, ...(alt ?? [])].join(" "));
-      return { place: { name, lng, lat, kind }, text, words: text.split(" ") };
+      return { place: { name, lng, lat, kind, ...(id ? { id } : {}) }, text, words: text.split(" ") };
     }),
   };
 }
