@@ -435,7 +435,7 @@ describe("paradas y lugares para buscar", () => {
   const OVERPASS = "https://overpass-api.de/api/interpreter";
   const ok = (data: unknown[]) => new Response(JSON.stringify({ success: true, data }));
   const stop = (id: number, nombre: string | null, lng: number, lat = -25.3) => ({ id, id_itinerario: 1, nombre, latitud: lat, longitud: lng });
-  const snapshot = (ids: number[]) => ({ synced_at: "2026-10-19T06:00:00Z", companies: [{ code: 22, status: 200, latency_ms: 1, itineraries: ids.map((id) => ({ id_itinerario: id, vigente: true })) }] });
+  const snapshot = (ids: number[]) => ({ synced_at: "2026-10-19T06:00:00Z", companies: [{ code: 22, status: 200, latency_ms: 1, itineraries: ids.map((id) => ({ id_itinerario: id, ruta_hex: `0A0${id}`, vigente: true })) }] });
   const osm = { elements: [
     { type: "way", id: 1, center: { lat: -25.28, lon: -57.56 }, tags: { name: "Shopping del Sol", shop: "mall", alt_name: "Del Sol" } },
     { type: "node", id: 2, lat: -25.29, lon: -57.55, tags: { name: "Banco Central del Paraguay", amenity: "bank", short_name: "BCP" } },
@@ -471,9 +471,23 @@ describe("paradas y lugares para buscar", () => {
     expect(file.places).toEqual([
       ["Banco Central del Paraguay", -57.55, -25.29, "bank", ["BCP"]],
       ["Shopping del Sol", -57.56, -25.28, "mall", ["Del Sol"]],
-      ["Choferes del Chaco y Las Perlas", -57.6, -25.3, "stop"],
+      ["Choferes del Chaco y Las Perlas", -57.6, -25.3, "stop", [], "1"],
     ]);
     expect(file.version).toMatch(/^[\w-]{12}$/);
+  });
+
+  it("la página de una parada junta las líneas de la misma parada con otro id", async () => {
+    const { getStop } = await import("../src/bus-stops");
+    await sql()`DELETE FROM bus_routes WHERE company_code = 22 AND route_hex IN ('0a01', '0a02')`;
+    for (const [hex, line, to] of [["0a01", "41 - 1", "ASUNCIÓN"], ["0a02", "41 - 2", "LAMBARÉ"]]) {
+      await sql()`INSERT INTO bus_routes (company_code, route_hex, company_name, line, direction, origin, destination, geom)
+        VALUES (22, ${hex}, 'EMPRESA SA', ${line}, 'ida', 'X', ${to}, ST_GeomFromText('MULTILINESTRING((-57.61 -25.3, -57.59 -25.3))', 4326))`;
+    }
+    const s = await getStop("1");
+    expect(s).toMatchObject({ id: "1", name: "Choferes del Chaco y Las Perlas", lng: -57.6, lat: -25.3 });
+    // La 1 está en los itinerarios 1 y 2, y la 4 (la misma, a 10 m) en el 2.
+    expect(s!.routes.map((r) => [r.route, r.line, r.to])).toEqual([["0a01", "41 - 1", "ASUNCIÓN"], ["0a02", "41 - 2", "LAMBARÉ"]]);
+    expect(await getStop("no-existe")).toBeNull();
   });
 
   it("si una fuente falla quedan sus lugares del día anterior", async () => {

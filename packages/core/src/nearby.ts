@@ -2,7 +2,7 @@
  * "Cerca de acá": las líneas que pasan cerca de un punto y cuándo llega el próximo bus de cada una. Usa el mismo
  * motor que ¿Cuándo salgo? (departure.ts), con el punto como parada. Es puro: corre en el teléfono.
  */
-import { stopOptions, type Catalog, type Pass, type StopOption } from "./bus-catalog";
+import { stopOptions, type Catalog, type Pass, type RouteKey, type StopOption } from "./bus-catalog";
 import { CFG, etas, indexPasses, trackBuses, type BusEta, type LiveBus, type TripIndex } from "./departure";
 import type { LngLat } from "./geo";
 
@@ -27,9 +27,14 @@ export interface NearbyLine {
 
 const passId = (p: Pick<Pass, "key" | "s">) => `${p.key}|${Math.round(p.s)}`;
 
-/** Las líneas que pasan a `radiusM` del punto, agrupadas como en ¿Cuándo salgo? (línea, destino y sentido). */
-export function nearbyArea(catalog: Catalog, at: LngLat, radiusM = NEARBY_RADIUS_M): NearbyArea {
-  const options = stopOptions(catalog, at, radiusM);
+/**
+ * Las líneas que pasan a `radiusM` del punto, agrupadas como en ¿Cuándo salgo? (línea, destino y sentido). Con
+ * `keys`, solo esos recorridos (los de una parada del VMT).
+ */
+export function nearbyArea(catalog: Catalog, at: LngLat, radiusM = NEARBY_RADIUS_M, keys?: ReadonlySet<RouteKey>): NearbyArea {
+  const options = stopOptions(catalog, at, radiusM)
+    .map((o) => (keys ? { ...o, routes: o.routes.filter((p) => keys.has(p.key)) } : o))
+    .filter((o) => o.routes.length > 0);
   const optionOf = new Map<string, StopOption>();
   const passes: Pass[] = [];
   for (const o of options) {

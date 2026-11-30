@@ -1,0 +1,57 @@
+---
+import { lineSlug } from "@rc/core/bus-lines";
+import { getStop } from "@rc/core/bus-stops";
+import StopArrivals from "../../../components/islands/StopArrivals";
+import Base from "../../../layouts/Base.astro";
+import { lineColor } from "../../../lib/client/line-color";
+import { capitalize, companyName } from "../../../lib/client/transit-format";
+
+const stop = await getStop(Astro.params.id!);
+if (!stop) return Astro.rewrite("/404");
+Astro.response.headers.set("Cache-Control", "public, max-age=300, s-maxage=3600");
+
+// Una entrada por línea (empresa y número), con sus destinos.
+const byLine = new Map<string, { slug: string; line: string | null; company: string; to: Set<string> }>();
+for (const r of stop.routes) {
+  const slug = lineSlug(r.line, r.companyName, r.route);
+  const e = byLine.get(slug) ?? { slug, line: r.line?.split(/\s*-\s*/)[0] ?? null, company: r.companyName ? companyName(r.companyName) : "Empresa sin nombre", to: new Set<string>() };
+  if (r.to) e.to.add(capitalize(r.to));
+  byLine.set(slug, e);
+}
+const lines = [...byLine.values()];
+const osm = `https://www.openstreetmap.org/?mlat=${stop.lat}&mlon=${stop.lng}#map=18/${stop.lat}/${stop.lng}`;
+---
+<Base title={`Parada ${stop.name}`} active="colectivos"
+  description={`Parada de colectivo ${stop.name}: ${lines.length} líneas (${lines.slice(0, 6).map((l) => l.line).filter(Boolean).join(", ")}) y cuándo llega el próximo bus.`}>
+  <div class="mx-auto max-w-2xl space-y-6 px-4 py-6">
+    <a href="/buses" class="text-sm font-semibold text-accent">← Mapa en vivo</a>
+    <header>
+      <p class="text-sm font-semibold text-fg-muted">Parada de colectivo</p>
+      <h1 class="text-3xl font-extrabold">{stop.name}</h1>
+      <p class="text-sm"><a class="text-accent" href={osm} rel="noopener" target="_blank">Ver ubicación en OpenStreetMap ↗</a></p>
+    </header>
+    <section aria-labelledby="proximos" class="space-y-2">
+      <h2 id="proximos" class="text-xl font-bold">Próximos buses</h2>
+      <StopArrivals client:only="react" lng={stop.lng} lat={stop.lat} keys={stop.routes.map((r) => `${r.companyCode}:${r.route}`)} />
+      <p class="text-xs text-fg-subtle">Estimación con el GPS del VMT, calculada en tu teléfono.</p>
+    </section>
+    <section aria-labelledby="lineas" class="space-y-2">
+      <h2 id="lineas" class="text-xl font-bold">Líneas que pasan ({lines.length})</h2>
+      {lines.length === 0 ? <p class="text-fg-muted">El VMT no publicó qué recorridos pasan por esta parada.</p> : (
+        <ul class="divide-y divide-line rounded-2xl bg-surface ring-1 ring-line">
+          {lines.map((l) => (
+            <li>
+              <a href={`/buses/linea/${l.slug}`} class="flex items-center gap-3 px-4 py-3 hover:bg-surface-2">
+                <span class="inline-flex h-9 min-w-9 items-center justify-center rounded-lg px-1.5 font-bold text-white" style={`background:${lineColor(l.line)}`}>{l.line ?? "?"}</span>
+                <span class="min-w-0">
+                  <span class="block truncate font-semibold">{l.company}</span>
+                  <span class="block truncate text-sm text-fg-subtle">{l.to.size ? `Hacia ${[...l.to].join(" · ")}` : "Destinos no publicados"}</span>
+                </span>
+              </a>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  </div>
+</Base>
