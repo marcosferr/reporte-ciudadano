@@ -1,0 +1,9 @@
+---
+import BusesMap from "../../components/islands/BusesMap";
+import Base from "../../layouts/Base.astro";
+---
+<Base title="Colectivos en vivo" active="colectivos" fullscreen
+  description="Los colectivos del área metropolitana de Asunción en vivo: buscá tu línea, mirá su recorrido y cuándo llega el próximo bus cerca tuyo.">
+  <h1 class="sr-only">Colectivos en vivo</h1>
+  <BusesMap client:only="react" />
+</Base>

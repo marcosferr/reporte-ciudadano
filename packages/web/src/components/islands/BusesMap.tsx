@@ -1,0 +1,310 @@
+import * as maplibregl from "maplibre-gl";
+import "maplibre-gl/dist/maplibre-gl.css";
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { Catalog } from "@rc/core/bus-catalog";
+import { lineIndex, searchLines, type LineEntry } from "@rc/core/bus-lines";
+import type { LngLat } from "@rc/core/geo";
+import { nearbyArea, nearbyArrivals, type NearbyArea, type NearbyLine, type Tracks } from "@rc/core/nearby";
+import { KIND_LABEL, searchPlaces, type Place, type PlaceIndex } from "@rc/core/place-search";
+import { busLayer, whenToLeaveHref } from "../../lib/client/buses";
+import { lineColor } from "../../lib/client/line-color";
+import { toLiveBus, type LiveFeed } from "../../lib/client/live-buses";
+import { ASU_BOUNDS, BASEMAP_STYLE, collapseAttribution } from "../../lib/client/map";
+import { loadPlaces } from "../../lib/client/place-index";
+import { loadCatalog } from "../../lib/client/route-catalog";
+import { capitalize, companyName, minutesRange } from "../../lib/client/transit-format";
+
+type Layer = ReturnType<typeof busLayer>;
+
+/**
+ * Los colectivos en vivo a pantalla completa, con buscador de líneas y lugares y la lista de "Cerca de acá": las
+ * líneas que pasan a unas tres cuadras del centro del mapa (o de tu ubicación) y cuándo llega el próximo bus.
+ * Todo se calcula en el teléfono: el servidor no sabe qué línea ni qué lugar mirás.
+ */
+export default function BusesMap() {
+  const el = useRef<HTMLDivElement>(null);
+  const mapRef = useRef<maplibregl.Map>(undefined);
+  const layerRef = useRef<Layer>(undefined);
+  const [catalog, setCatalog] = useState<Catalog | null>(null);
+  const [catalogError, setCatalogError] = useState(false);
+  const [places, setPlaces] = useState<PlaceIndex | null>(null);
+  const [query, setQuery] = useState("");
+  const [focus, setFocus] = useState<LineEntry | null>(null);
+  const [ramp, setRamp] = useState(false);
+  const [sheet, setSheet] = useState<"peek" | "open">("peek");
+  const [point, setPoint] = useState<{ at: LngLat; gps: boolean } | null>(null);
+  const [feed, setFeed] = useState<LiveFeed | null>(null);
+  const [nearby, setNearby] = useState<NearbyLine[] | null>(null);
+  const areaRef = useRef<NearbyArea | null>(null);
+  const tracksRef = useRef<Tracks>(new Map());
+  const gpsRef = useRef(false);
+
+  const lines = useMemo(() => (catalog ? lineIndex(catalog) : []), [catalog]);
+  const foundLines = useMemo(() => searchLines(lines, query, 6), [lines, query]);
+  const foundPlaces = useMemo(() => (places && query.trim().length >= 3 ? searchPlaces(places, query, 4) : []), [places, query]);
+
+  useEffect(() => {
+    loadCatalog().then(({ catalog }) => (catalog ? setCatalog(catalog) : setCatalogError(true)));
+    const map = new maplibregl.Map({
+      container: el.current!,
+      style: BASEMAP_STYLE,
+      bounds: ASU_BOUNDS,
+      fitBoundsOptions: { padding: 24 },
+      maxBounds: [[-66, -30], [-51, -16]],
+      attributionControl: { compact: true },
+      dragRotate: false,
+      pitchWithRotate: false,
+    });
+    collapseAttribution(map);
+    mapRef.current = map;
+    map.touchZoomRotate.disableRotation();
+    map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
+    const geo = new maplibregl.GeolocateControl({ positionOptions: { enableHighAccuracy: true }, fitBoundsOptions: { maxZoom: 16 }, trackUserLocation: true });
+    map.addControl(geo, "top-right");
+    geo.on("geolocate", (e) => {
+      gpsRef.current = true;
+      setPoint({ at: [e.coords.longitude, e.coords.latitude], gps: true });
+    });
+    geo.on("trackuserlocationend", () => (gpsRef.current = false));
+    const center = () => {
+      if (gpsRef.current) return;
+      const c = map.getCenter();
+      setPoint({ at: [c.lng, c.lat], gps: false });
+    };
+    map.on("load", () => {
+      const layer = busLayer(map, { onData: setFeed });
+      layerRef.current = layer;
+      layer.show(true);
+      center();
+    });
+    map.on("moveend", center);
+    return () => {
+      layerRef.current?.destroy();
+      map.remove();
+    };
+  }, []);
+
+  // El buscador de lugares se baja recién cuando alguien escribe.
+  useEffect(() => {
+    if (query.trim().length >= 3 && !places) loadPlaces().then(setPlaces);
+  }, [query, places]);
+
+  useEffect(() => {
+    layerRef.current?.setFilter({ ...(focus ? { companyCode: focus.companyCode, ...(focus.line ? { line: focus.line } : {}) } : {}), ramp });
+  }, [focus, ramp, feed === null]);
+
+  // La línea elegida: sus recorridos en el mapa y el mapa encuadrado en ellos.
+  useEffect(() => {
+    const layer = layerRef.current, map = mapRef.current;
+    if (!layer || !map) return;
+    if (!focus) {
+      layer.setRoutes([]);
+      return;
+    }
+    const color = lineColor(focus.line);
+    layer.setRoutes(focus.routes.map((r) => ({
+      type: "Feature",
+      geometry: isMulti(r.coords) ? { type: "MultiLineString", coordinates: r.coords } : { type: "LineString", coordinates: r.coords },
+      properties: { color },
+    })));
+    const b = new maplibregl.LngLatBounds();
+    for (const r of focus.routes) for (const c of pointsOf(r.coords)) b.extend(c);
+    if (!b.isEmpty()) map.fitBounds(b, { padding: { top: 120, bottom: 220, left: 40, right: 40 }, maxZoom: 15 });
+  }, [focus]);
+
+  // Un lugar nuevo para "Cerca de acá": se vuelve a armar la lista de líneas y se olvida el seguimiento anterior.
+  useEffect(() => {
+    if (!catalog || !point) return;
+    areaRef.current = nearbyArea(catalog, point.at);
+    tracksRef.current = new Map();
+    setNearby(feed ? arrivals(catalog, areaRef.current, feed) : areaRef.current.options.map((option) => ({ option, next: [] })));
+  }, [catalog, point]);
+
+  useEffect(() => {
+    if (catalog && areaRef.current && feed) setNearby(arrivals(catalog, areaRef.current, feed));
+  }, [feed]);
+
+  function arrivals(c: Catalog, area: NearbyArea, f: LiveFeed): NearbyLine[] {
+    const now = Date.now() - (f.clockOffsetMs ?? 0);
+    const r = nearbyArrivals(c, area, tracksRef.current, f.features.map(toLiveBus), now);
+    tracksRef.current = r.tracks;
+    return r.lines;
+  }
+
+  function pickLine(l: LineEntry) {
+    setFocus(l);
+    setQuery("");
+    setSheet("peek");
+  }
+
+  function pickPlace(p: Place) {
+    gpsRef.current = false;
+    setQuery("");
+    mapRef.current?.flyTo({ center: [p.lng, p.lat], zoom: 16 });
+  }
+
+  function lineOf(n: NearbyLine): LineEntry | undefined {
+    return lines.find((l) => l.companyCode === n.option.companyCode && l.routes.some((r) => n.option.routes.some((p) => p.key === r.key)));
+  }
+
+  const now = Date.now() - (feed?.clockOffsetMs ?? 0);
+  const liveCount = focus && feed ? feed.features.filter((f) => f.properties.companyCode === focus.companyCode && (f.properties.line?.split(/\s*-\s*/)[0] ?? null) === focus.line).length : null;
+  const searching = query.trim().length > 0;
+
+  return (
+    <div className="relative h-full w-full">
+      <div ref={el} className="h-full w-full" role="region" aria-label="Mapa de colectivos en vivo" />
+      {/* Sin GPS, "Cerca de acá" es el centro del mapa: una mira lo marca. */}
+      {point && !point.gps && !focus && (
+        <span aria-hidden className="pointer-events-none absolute top-1/2 left-1/2 z-10 h-5 w-5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-accent bg-surface/60" />
+      )}
+
+      <div className="pointer-events-none absolute inset-x-0 top-0 z-20 space-y-2 p-3 md:w-[26rem]">
+        <div className="pointer-events-auto relative">
+          <label htmlFor="buscar-colectivo" className="sr-only">Buscar línea, empresa o lugar</label>
+          <input id="buscar-colectivo" className="input py-2.5 pr-9 shadow" type="search" autoComplete="off" placeholder="Línea, empresa o lugar"
+            value={query} onChange={(e) => setQuery(e.target.value)} aria-controls="resultados-colectivo" />
+          {searching && (
+            <div id="resultados-colectivo" className="popover absolute inset-x-0 top-full mt-1 max-h-[60vh] overflow-y-auto p-1">
+              {catalogError && <p role="alert" className="px-3 py-2 text-sm text-danger">No se pudieron bajar las líneas. Probá de nuevo más tarde.</p>}
+              {foundLines.length === 0 && foundPlaces.length === 0 && (
+                <p role="status" className="px-3 py-2 text-sm text-fg-subtle">{catalog || catalogError ? "No encontramos esa línea ni ese lugar." : "Cargando líneas…"}</p>
+              )}
+              {foundLines.length > 0 && (
+                <ul aria-label="Líneas">
+                  {foundLines.map((l) => (
+                    <li key={l.id}>
+                      <button className="flex w-full items-center gap-3 rounded-lg px-2 py-2 text-left hover:bg-surface-2" onClick={() => pickLine(l)}>
+                        <LineBadge line={l.line} />
+                        <span className="min-w-0">
+                          <span className="block truncate text-sm font-semibold">{l.companyName ? companyName(l.companyName) : "Empresa sin nombre"}</span>
+                          <span className="block truncate text-xs text-fg-subtle">{l.places.slice(0, 3).map(capitalize).join(" · ") || "Sin extremos publicados"}</span>
+                        </span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {foundPlaces.length > 0 && (
+                <ul aria-label="Lugares" className="mt-1 border-t border-line pt-1">
+                  {foundPlaces.map((p, i) => (
+                    <li key={`${p.name}-${i}`}>
+                      <button className="w-full rounded-lg px-2 py-2 text-left hover:bg-surface-2" onClick={() => pickPlace(p)}>
+                        <span className="block text-sm font-semibold">{p.name}</span>
+                        <span className="block text-xs text-fg-subtle">{KIND_LABEL[p.kind]}</span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+        </div>
+        <div className="pointer-events-auto flex gap-2 overflow-x-auto pb-1 [scrollbar-width:none]">
+          <button onClick={() => setRamp(!ramp)} aria-pressed={ramp}
+            className={`shrink-0 rounded-xl px-3 py-1.5 text-xs font-semibold shadow ring-1 ${ramp ? "bg-brand-600 text-white ring-transparent" : "bg-surface text-fg-muted ring-line"}`}>
+            <span aria-hidden>♿</span> Con rampa
+          </button>
+          <a href="/buses/cuando-salgo" className="flex shrink-0 items-center rounded-xl bg-surface px-3 py-1.5 text-xs font-semibold text-fg-muted shadow ring-1 ring-line">
+            <span aria-hidden>⏱️</span>&nbsp;¿Cuándo salgo?
+          </a>
+        </div>
+      </div>
+
+      <section
+        className={`absolute inset-x-0 bottom-0 z-20 mx-auto max-w-xl rounded-t-3xl bg-raised shadow-[0_-8px_30px_rgba(0,0,0,.12)] transition-[height] duration-300 md:bottom-4 md:right-4 md:left-auto md:mx-0 md:w-96 md:rounded-3xl ${sheet === "open" ? "h-[65%]" : "h-[9rem] md:h-[70%]"}`}
+        aria-labelledby="panel-colectivos"
+      >
+        <button className="flex w-full flex-col items-center pt-2 pb-1 md:hidden" onClick={() => setSheet(sheet === "open" ? "peek" : "open")}
+          aria-label={focus ? "Detalle de la línea" : "Líneas cerca de acá"} aria-expanded={sheet === "open"} aria-controls="contenido-colectivos">
+          <span className="h-1.5 w-10 rounded-full bg-fill-strong" aria-hidden />
+        </button>
+        <div id="contenido-colectivos" className="h-[calc(100%-1.5rem)] overflow-y-auto px-4 pb-4 md:pt-4">
+          {focus ? (
+            <div className="space-y-3">
+              <div className="flex items-start gap-3">
+                <LineBadge line={focus.line} large />
+                <div className="min-w-0 flex-1">
+                  <h2 id="panel-colectivos" className="truncate font-bold">{focus.companyName ? companyName(focus.companyName) : "Empresa sin nombre"}</h2>
+                  <p role="status" className="text-sm text-fg-subtle">
+                    {liveCount === null ? "Buscando buses…" : liveCount === 0 ? "Sin buses en vivo ahora" : `${liveCount} ${liveCount === 1 ? "bus" : "buses"} en vivo`}
+                  </p>
+                </div>
+                <button className="btn-ghost shrink-0 text-sm" onClick={() => setFocus(null)}>Ver todas</button>
+              </div>
+              <ul className="space-y-1" aria-label="Ramales">
+                {focus.routes.map((r) => (
+                  <li key={r.key} className="flex items-center justify-between gap-2 rounded-xl px-2 py-1.5 hover:bg-surface-2">
+                    <span className="min-w-0 text-sm">
+                      <span className="font-semibold">{r.line ?? `Recorrido ${r.route}`}</span>
+                      <span className="block truncate text-xs text-fg-subtle">
+                        {r.from && r.to ? `${capitalize(r.from)} → ${capitalize(r.to)}` : "Extremos no publicados"}{r.direction ? ` · ${r.direction}` : ""}
+                      </span>
+                    </span>
+                    <a href={whenToLeaveHref(r.companyCode, r.route)} className="shrink-0 text-xs font-semibold text-accent">⏱️ Cuándo salgo</a>
+                  </li>
+                ))}
+              </ul>
+              <p className="text-xs text-fg-subtle">Recorridos publicados por el VMT. Algunos están desactualizados.</p>
+            </div>
+          ) : (
+            <div>
+              <h2 id="panel-colectivos" className="font-bold">{point?.gps ? "Cerca tuyo" : "Cerca de acá"}</h2>
+              <p className="pb-2 text-xs text-fg-subtle">Líneas que pasan a unas tres cuadras{point?.gps ? " de tu ubicación" : " del centro del mapa"}.</p>
+              {feed && feed.delayed.length > 0 && (
+                <p role="status" className="mb-2 rounded-xl bg-warning-soft px-3 py-2 text-xs">
+                  El VMT está mandando atrasados los datos de {feed.delayed.length === 1 ? companyName(feed.delayed[0].company) : `${feed.delayed.length} empresas`}: sus buses pueden no aparecer.
+                </p>
+              )}
+              {!catalog && !catalogError && <p role="status" className="py-4 text-center text-sm text-fg-subtle">Cargando líneas…</p>}
+              {catalogError && <p role="alert" className="py-4 text-center text-sm text-danger">No se pudieron bajar los recorridos. Probá de nuevo más tarde.</p>}
+              {nearby && nearby.length === 0 && (
+                <p className="py-4 text-center text-sm text-fg-subtle">No pasa ninguna línea publicada por acá. Mové el mapa o buscá una línea.</p>
+              )}
+              <ul aria-label="Líneas cerca" aria-live="polite">
+                {nearby?.slice(0, 25).map((n) => {
+                  const l = lineOf(n);
+                  const next = n.next[0];
+                  return (
+                    <li key={n.option.id}>
+                      <button className="flex w-full items-center gap-3 rounded-xl px-2 py-2 text-left hover:bg-surface-2" onClick={() => l && pickLine(l)} disabled={!l}>
+                        <LineBadge line={n.option.line} />
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-sm font-semibold">{n.option.destination ? `Hacia ${capitalize(n.option.destination)}` : "Destino no publicado"}</span>
+                          <span className="block truncate text-xs text-fg-subtle">{n.option.companyName ? companyName(n.option.companyName) : "Empresa sin nombre"}</span>
+                        </span>
+                        <span className="shrink-0 text-right text-sm">
+                          {next ? (
+                            <>
+                              <span className="block font-bold text-accent">{minutesRange(next.earlyAt - now, next.lateAt - now)}</span>
+                              {n.next.length > 1 && <span className="block text-xs text-fg-subtle">y {minutesRange(n.next[1].earlyAt - now, n.next[1].lateAt - now)}</span>}
+                            </>
+                          ) : (
+                            <span className="text-xs text-fg-subtle">Sin buses en camino</span>
+                          )}
+                        </span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+              <p className="pt-2 text-xs text-fg-subtle">Posiciones y recorridos: prototipo del VMT/MOPC. Las llegadas son una estimación.</p>
+            </div>
+          )}
+        </div>
+      </section>
+    </div>
+  );
+}
+
+const isMulti = (c: LngLat[] | LngLat[][]): c is LngLat[][] => Array.isArray(c[0]?.[0]);
+const pointsOf = (c: LngLat[] | LngLat[][]): LngLat[] => (isMulti(c) ? c.flat() : c);
+
+function LineBadge({ line, large = false }: { line: string | null; large?: boolean }) {
+  return (
+    <span className={`inline-flex shrink-0 items-center justify-center rounded-lg font-bold text-white ${large ? "h-11 min-w-11 px-2 text-lg" : "h-8 min-w-8 px-1.5 text-sm"}`}
+      style={{ background: lineColor(line) }}>
+      {line ?? "?"}
+    </span>
+  );
+}

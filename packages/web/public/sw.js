@@ -1,6 +1,6 @@
 // Service worker: assets con cache-first, páginas con network-first y fallback offline.
 // Cambiar VERSION borra las cachés anteriores (v2 podía tener páginas con datos de la sesión).
-const VERSION = "rc-v3";
+const VERSION = "rc-v4";
 const ASSETS = ["/icon.svg", "/manifest.webmanifest"];
 // Páginas para usar sin conexión. Se guardan pedidas SIN cookies: una versión neutra, sin datos de nadie
 // (lo personal, como los reportes anónimos propios, lo agrega el navegador desde su almacenamiento).
@@ -84,7 +84,7 @@ self.addEventListener("fetch", (e) => {
 // El aviso de ¿Cuándo salgo? (lib/client/departure-alert.ts): tocarlo vuelve a la página abierta, o la abre.
 self.addEventListener("notificationclick", (e) => {
   e.notification.close();
-  const target = new URL(e.notification.data?.url ?? "/cuando-salgo", location.origin).href;
+  const target = new URL(e.notification.data?.url ?? "/buses/cuando-salgo", location.origin).href;
   e.waitUntil(self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((wins) => {
     const open = wins.find((w) => w.url.split("#")[0] === target);
     return open ? open.focus() : self.clients.openWindow(target);

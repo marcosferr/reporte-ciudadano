@@ -3,7 +3,7 @@ import { placesIndex } from "../../lib/server/buses";
 import { handle } from "../../lib/server/http";
 
 // Todas las paradas y lugares de una vez, igual para cualquiera: el teléfono busca la parada sin decirle al servidor
-// qué buscó (ver /cuando-salgo). Cambian una vez por día como mucho.
+// qué buscó (ver /buses/cuando-salgo). Cambian una vez por día como mucho.
 export const GET: APIRoute = handle(async () => {
   const { body, etag } = await placesIndex();
   return new Response(body, {

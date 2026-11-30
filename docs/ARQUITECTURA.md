@@ -188,7 +188,7 @@ Aparte del estado, cada reporte tiene **visibilidad**: `published`, `pending` o 
 
 ### ¿Cuándo salgo? (colectivos)
 
-`/cuando-salgo` le dice a una persona cuándo salir para alcanzar el próximo colectivo en su parada, contando lo que tarda en llegar caminando. **Todo se calcula en el teléfono**: el servidor no recibe la parada, las líneas elegidas, la ubicación ni los minutos de caminata.
+`/buses/cuando-salgo` le dice a una persona cuándo salir para alcanzar el próximo colectivo en su parada, contando lo que tarda en llegar caminando. **Todo se calcula en el teléfono**: el servidor no recibe la parada, las líneas elegidas, la ubicación ni los minutos de caminata.
 
 ```mermaid
 sequenceDiagram

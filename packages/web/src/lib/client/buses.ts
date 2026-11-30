@@ -3,7 +3,7 @@ import { timeAgo } from "../format";
 import { trackHeadings, type Track } from "./bus-heading";
 import { LINE_COLORS, lineColor, NO_LINE_COLOR } from "./line-color";
 import { capitalize } from "./transit-format";
-import { fetchLiveBuses, PRIVATE_FETCH, REFRESH_MS, startPolling } from "./live-buses";
+import { fetchLiveBuses, PRIVATE_FETCH, REFRESH_MS, startPolling, type LiveFeed } from "./live-buses";
 
 /** Un colectivo como lo devuelve /api/buses (ver lib/server/buses.ts). */
 interface BusProps {
@@ -99,7 +99,27 @@ export function chevronIcon(): ImageData {
   return ctx.getImageData(0, 0, 20, 20);
 }
 
-function addLayers(map: MLMap) {
+/** Qué buses se muestran. `line` es el número sin ramal ("41"); sin filtro se muestran todos. */
+export interface BusFilter { companyCode?: number; line?: string; ramp?: boolean }
+
+export interface BusLayerOptions {
+  /** Capa debajo de la cual van los buses (en el mapa de reportes, los clusters). */
+  before?: string;
+  /** Cada respuesta del VMT, para quien también la necesita (la lista de "Cerca de acá") sin pedirla otra vez. */
+  onData?: (feed: LiveFeed) => void;
+}
+
+/** A dónde lleva "¿Cuándo salgo para esta línea?". La línea va en el hash, que no llega al servidor. */
+export const whenToLeaveHref = (companyCode: number, route: string) => `/buses/cuando-salgo#linea=${companyCode}:${route}`;
+
+function matches(p: BusProps, f: BusFilter): boolean {
+  if (f.ramp && !p.ramp) return false;
+  if (f.companyCode !== undefined && p.companyCode !== f.companyCode) return false;
+  if (f.line !== undefined && (p.line?.split(/\s*-\s*/)[0] ?? null) !== f.line) return false;
+  return true;
+}
+
+function addLayers(map: MLMap, beforeId?: string) {
   map.addImage("rc-bus-heading", headingIcon(), { pixelRatio: 2 });
   map.addImage("rc-bus-ramp", rampIcon(), { pixelRatio: 2 });
   map.addImage("rc-bus-chevron", chevronIcon(), { pixelRatio: 2 });
@@ -111,8 +131,8 @@ function addLayers(map: MLMap) {
 
   const size: ExpressionSpecification = ["interpolate", ["linear"], ["zoom"], 12, 0.8, 16, 1.1];
   const hidden = { visibility: "none" as const };
-  // Debajo de los reportes, para no taparlos.
-  const before = "clusters";
+  // Debajo de los reportes, para no taparlos (si el mapa los tiene).
+  const before = beforeId && map.getLayer(beforeId) ? beforeId : undefined;
   map.addLayer({
     id: "bus-route", type: "line", source: "bus-route", layout: { ...hidden, "line-cap": "round", "line-join": "round" },
     paint: { "line-color": ["get", "color"], "line-width": ["interpolate", ["linear"], ["zoom"], 11, 3, 16, 7], "line-opacity": 0.85 },
@@ -155,8 +175,8 @@ function addLayers(map: MLMap) {
  * Colectivos en vivo sobre el mapa: los pide cada 10 s mientras la capa está prendida y la pestaña a la vista,
  * los desliza a su nueva posición y, al tocar uno, dibuja su recorrido completo.
  */
-export function busLayer(map: MLMap) {
-  addLayers(map);
+export function busLayer(map: MLMap, opts: BusLayerOptions = {}) {
+  addLayers(map, opts.before);
   let on = false;
   let polling: ReturnType<typeof startPolling> | undefined;
   let frame = 0;
@@ -165,12 +185,15 @@ export function busLayer(map: MLMap) {
   // Hasta la primera respuesta se piden los buses guardados, que llegan enseguida; después, los del VMT.
   let loaded = false;
   let selected: { id: number; popup: Popup } | undefined;
+  let filter: BusFilter = {};
+  // Recorridos de la línea elegida: se dibujan mientras no haya un bus elegido (que muestra el suyo).
+  let lineRoutes: GeoJSON.Feature[] = [];
 
   const source = (id: string) => map.getSource(id) as GeoJSONSource | undefined;
 
   function draw(buses: Bus[]) {
     shown = buses;
-    source("buses")?.setData({ type: "FeatureCollection", features: shown });
+    source("buses")?.setData({ type: "FeatureCollection", features: shown.filter((b) => matches(b.properties, filter)) });
     const s = selected;
     const sel = s && shown.find((b) => b.properties.id === s.id);
     if (s && sel) s.popup.setLngLat(sel.geometry.coordinates);
@@ -203,6 +226,7 @@ export function busLayer(map: MLMap) {
     const data = await fetchLiveBuses(signal, undefined, { snapshot: !loaded });
     if (!data) return;
     loaded = true;
+    opts.onData?.(data);
     tracks = trackHeadings(tracks, data.features.map((f) => ({ id: f.properties.id, at: f.geometry.coordinates, heading: f.properties.heading })));
     glide(data.features.map((f) => {
       const heading = tracks.get(f.properties.id)?.heading;
@@ -221,7 +245,7 @@ export function busLayer(map: MLMap) {
   function unselect() {
     selected = undefined;
     highlight(undefined);
-    source("bus-route")?.setData({ type: "FeatureCollection", features: [] });
+    source("bus-route")?.setData({ type: "FeatureCollection", features: lineRoutes });
   }
 
   async function select(bus: Bus) {
@@ -278,6 +302,16 @@ export function busLayer(map: MLMap) {
         loaded = false;
       }
     },
+    /** Muestra solo los buses que cumplen el filtro (vacío: todos). */
+    setFilter(f: BusFilter) {
+      filter = f;
+      draw(shown);
+    },
+    /** Dibuja estos recorridos (los de una línea elegida, con su color en `properties.color`); vacío, ninguno. */
+    setRoutes(features: GeoJSON.Feature[]) {
+      lineRoutes = features;
+      if (!selected) source("bus-route")?.setData({ type: "FeatureCollection", features });
+    },
     destroy() {
       this.show(false);
     },
@@ -308,7 +342,7 @@ function popupContent(p: BusProps & { color: string }) {
     // La línea va en el hash, que no llega al servidor; la página lo borra apenas lo lee. El recorrido del popup se
     // pidió sin cookies, así que el servidor tampoco puede unir esa consulta con la visita a /cuando-salgo.
     const when = document.createElement("a");
-    when.href = `/cuando-salgo#linea=${p.companyCode}:${p.route}`;
+    when.href = whenToLeaveHref(p.companyCode, p.route);
     when.className = "mt-2 block text-sm font-semibold text-accent";
     when.textContent = "⏱️ ¿Cuándo salgo para esta línea? →";
     root.append(when);

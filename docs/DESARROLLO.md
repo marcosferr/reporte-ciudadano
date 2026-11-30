@@ -144,7 +144,7 @@ El CI corre exactamente estos cuatro comandos en cada pull request.
 
 ## Backtesting de ¿Cuándo salgo?
 
-El cálculo de `/cuando-salgo` (`packages/core/src/departure.ts`) se prueba contra lo que pasó de verdad: se simula a alguien que abre la app en una parada a cierta hora, con las posiciones que se conocían hasta ese momento, y se compara con cuándo pasó cada bus. Las constantes de `CFG` salen de acá.
+El cálculo de `/buses/cuando-salgo` (`packages/core/src/departure.ts`) se prueba contra lo que pasó de verdad: se simula a alguien que abre la app en una parada a cierta hora, con las posiciones que se conocían hasta ese momento, y se compara con cuándo pasó cada bus. Las constantes de `CFG` salen de acá.
 
 Todo queda en `data/backtest/` (en `.gitignore`). **No subas esos datos a ningún lado.**
 
