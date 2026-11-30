@@ -17,6 +17,8 @@ El código está en `packages/core/src/vmt-history.ts` y las Lambdas en `infra/b
 | Un reporte por fila, sin repetir | S3 `vmt/positions/date=AAAA-MM-DD/positions.parquet` | `VmtCompactor`, 04:00 del día siguiente | indefinida |
 | Cómo respondió cada empresa en cada consulta | Postgres `vmt_polls` | `VmtCollector` | indefinida |
 | Actividad por hora y recorrido | Postgres `bus_route_activity` | `VmtCompactor` | indefinida |
+| Actividad por hora y línea (buses distintos aunque cambien de ramal) | Postgres `bus_line_activity` | `VmtCompactor` | indefinida |
+| Recorridos según el GPS de los últimos 10 días | Postgres `bus_routes_observed` | `RoutesObserver`, lunes 05:00 | se reemplaza |
 
 Todo está bajo `vmt/` en el bucket `Media`, que es privado salvo `public/`. Las fechas y horas de las claves son de Paraguay (UTC-3); las columnas de tiempo de los Parquet y de la base están en UTC.
 
@@ -82,9 +84,20 @@ Un `http_status` nulo es que no hubo respuesta (timeout de 20 s o conexión cort
 - **Si se cae el recolector**, ese tramo no se puede recuperar: el VMT no tiene histórico. Los huecos se ven como minutos sin filas en `vmt_polls`, que son distintos de los minutos en que el VMT falló (filas con error).
 - **Costo**: ~43.200 ejecuciones de unos 3 s por mes con 256 MB, ~1 GB por mes en S3 y ~150 MB por mes en la base. Menos de USD 2 por mes.
 
+## Recorridos observados
+
+La mayoría de los recorridos que publica el VMT son la carga inicial de enero de 2025 y no coinciden con por dónde van los buses. `RoutesObserver` (`packages/core/src/observed-routes.ts`) los corrige una vez por semana con los Parquet de los últimos 10 días:
+
+- **Con desvíos** (`kind = 'patched'`): se respeta el trazado publicado y se reemplazan los tramos en los que los buses se alejan más de 150 m y vuelven más adelante, si lo hacen al menos 3 buses en varios días. El desvío se dibuja con las posiciones (una por minuto), así que sus esquinas son aproximadas.
+- **Armados de cero** (`kind = 'rebuilt'`): si el VMT no publicó el recorrido o casi nada coincide con lo publicado, se usa el viaje más representativo.
+
+El catálogo (`listBusRoutes`) usa el observado cuando es distinto y plausible (no achica a la mitad ni duplica el recorrido) y la app lo marca "según el GPS". En el backtesting fuera de muestra (recorridos del 16 al 25/11, llegadas del 26 al 28/11) bajó de 3,3 % a 2,7 % la proporción de buses perdidos con 8 minutos de caminata.
+
+En local: `pnpm --filter @rc/core observe-routes -- <carpeta positions/> [días] [hasta]`. En AWS se puede invocar `RoutesObserver` a mano con `{"days": 10, "until": "AAAA-MM-DD"}`.
+
 ## Pendiente
 
 - **Licencia**: el prototipo del VMT no tiene licencia de datos abiertos. Antes de publicar estos datos (por ejemplo, un dataset mensual descargable) hay que confirmarlo con el MOPC. Mientras tanto quedan privados.
 - **Agrupar `vmt_polls`** por hora pasados unos meses, si el tamaño empieza a pesar en la base.
 - **Página de disponibilidad** en la app, que lea `vmt_polls` y `bus_route_activity`.
-- **Frecuencias por línea**: ubicar cada posición sobre el recorrido vigente ese día (`vmt/raw/itineraries/`).
+- **Frecuencias por línea**: la página de cada línea ya muestra los buses por hora (`bus_line_activity`); falta el intervalo entre buses en cada parada.

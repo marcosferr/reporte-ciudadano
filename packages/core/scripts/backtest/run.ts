@@ -146,7 +146,7 @@ async function main() {
 
   const want = new Set(stops.map((s) => s.key));
   const positions: Position[] = [];
-  for (const day of days) positions.push(...(await loadDay(args.source, day, hexToKey, (k) => want.has(k))));
+  for (const day of days) for (const p of await loadDay(args.source, day, hexToKey, (k) => want.has(k))) positions.push(p);
   const byKey = groupBy(positions, (p) => p.key);
 
   const opts = { ...DEFAULT_SIM, dayStarts: days.map(dayStart), everyMs: args.every * 60_000, maxAgeMs: args.maxAge * 1000, pollMs: args.poll * 1000 };
