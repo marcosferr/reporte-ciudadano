@@ -7,13 +7,14 @@ import type { LngLat } from "@rc/core/geo";
 import { nearbyArea, nearbyArrivals, type NearbyArea, type NearbyLine, type Tracks } from "@rc/core/nearby";
 import { KIND_LABEL, searchPlaces, type Place, type PlaceIndex } from "@rc/core/place-search";
 import { busLayer, whenToLeaveHref } from "../../lib/client/buses";
+import { ArrivalList, LineBadge } from "../transit/Arrivals";
 import { FAVORITES_EVENT, getFavoriteLines } from "../../lib/client/favorites";
 import { lineColor } from "../../lib/client/line-color";
 import { toLiveBus, type LiveFeed } from "../../lib/client/live-buses";
 import { ASU_BOUNDS, BASEMAP_STYLE, collapseAttribution } from "../../lib/client/map";
 import { loadPlaces } from "../../lib/client/place-index";
 import { loadCatalog } from "../../lib/client/route-catalog";
-import { capitalize, companyName, minutesRange } from "../../lib/client/transit-format";
+import { capitalize, companyName } from "../../lib/client/transit-format";
 
 type Layer = ReturnType<typeof busLayer>;
 
@@ -96,17 +97,33 @@ export default function BusesMap() {
       setPoint({ at: [c.lng, c.lat], gps: false });
     };
     map.on("load", () => {
+      addStopLayer(map);
       const layer = busLayer(map, { onData: setFeed });
       layerRef.current = layer;
       layer.show(true);
       center();
     });
     map.on("moveend", center);
+    // Las paradas se bajan recién cuando se acerca el mapa (el índice de lugares pesa unos cientos de KB).
+    map.on("moveend", () => {
+      if (map.getZoom() >= STOPS_MINZOOM - 0.5) loadPlaces().then((p) => p && setPlaces((old) => old ?? p));
+    });
     return () => {
       layerRef.current?.destroy();
       map.remove();
     };
   }, []);
+
+  useEffect(() => {
+    const src = mapRef.current?.getSource("stops") as maplibregl.GeoJSONSource | undefined;
+    if (!places || !src) return;
+    src.setData({
+      type: "FeatureCollection",
+      features: places.entries.filter((e) => e.place.kind === "stop" && e.place.id).map((e) => ({
+        type: "Feature", geometry: { type: "Point", coordinates: [e.place.lng, e.place.lat] }, properties: { id: e.place.id, name: e.place.name },
+      })),
+    });
+  }, [places]);
 
   // El buscador de lugares se baja recién cuando alguien escribe.
   useEffect(() => {
@@ -162,6 +179,10 @@ export default function BusesMap() {
   }
 
   function pickPlace(p: Place) {
+    if (p.kind === "stop" && p.id) {
+      location.assign(`/buses/parada/${encodeURIComponent(p.id)}`);
+      return;
+    }
     gpsRef.current = false;
     setQuery("");
     mapRef.current?.flyTo({ center: [p.lng, p.lat], zoom: 16 });
@@ -295,33 +316,7 @@ export default function BusesMap() {
               {nearby && nearby.length === 0 && (
                 <p className="py-4 text-center text-sm text-fg-subtle">No pasa ninguna línea publicada por acá. Mové el mapa o buscá una línea.</p>
               )}
-              <ul aria-label="Líneas cerca" aria-live="polite">
-                {nearby?.slice(0, 25).map((n) => {
-                  const l = lineOf(n);
-                  const next = n.next[0];
-                  return (
-                    <li key={n.option.id}>
-                      <button className="flex w-full items-center gap-3 rounded-xl px-2 py-2 text-left hover:bg-surface-2" onClick={() => l && pickLine(l)} disabled={!l}>
-                        <LineBadge line={n.option.line} />
-                        <span className="min-w-0 flex-1">
-                          <span className="block truncate text-sm font-semibold">{n.option.destination ? `Hacia ${capitalize(n.option.destination)}` : "Destino no publicado"}</span>
-                          <span className="block truncate text-xs text-fg-subtle">{n.option.companyName ? companyName(n.option.companyName) : "Empresa sin nombre"}</span>
-                        </span>
-                        <span className="shrink-0 text-right text-sm">
-                          {next ? (
-                            <>
-                              <span className="block font-bold text-accent">{minutesRange(next.earlyAt - now, next.lateAt - now)}</span>
-                              {n.next.length > 1 && <span className="block text-xs text-fg-subtle">y {minutesRange(n.next[1].earlyAt - now, n.next[1].lateAt - now)}</span>}
-                            </>
-                          ) : (
-                            <span className="text-xs text-fg-subtle">Sin buses en camino</span>
-                          )}
-                        </span>
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
+              {nearby && <ArrivalList lines={nearby} now={now} label="Líneas cerca" onPick={(n) => { const l = lineOf(n); if (l) pickLine(l); }} />}
               <p className="pt-2 text-xs text-fg-subtle">Posiciones y recorridos: prototipo del VMT/MOPC. Las llegadas son una estimación.</p>
             </div>
           )}
@@ -331,14 +326,34 @@ export default function BusesMap() {
   );
 }
 
+const STOPS_MINZOOM = 15;
+
+/** Paradas del VMT, de cerca; al tocar una, su nombre y el enlace a su página con los próximos buses. */
+function addStopLayer(map: maplibregl.Map) {
+  map.addSource("stops", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
+  map.addLayer({
+    id: "stops", type: "circle", source: "stops", minzoom: STOPS_MINZOOM,
+    paint: { "circle-radius": 5, "circle-color": "#ffffff", "circle-stroke-color": "#0f6b55", "circle-stroke-width": 2 },
+  }, map.getLayer("bus-route") ? "bus-route" : undefined);
+  map.on("click", "stops", (e) => {
+    const f = e.features?.[0];
+    if (!f) return;
+    const p = f.properties as { id: string; name: string };
+    const root = document.createElement("div");
+    root.className = "p-3";
+    const name = document.createElement("p");
+    name.className = "font-semibold text-fg";
+    name.textContent = `🚏 ${p.name}`;
+    const link = document.createElement("a");
+    link.href = `/buses/parada/${encodeURIComponent(p.id)}`;
+    link.className = "mt-1 block text-sm font-semibold text-accent";
+    link.textContent = "Próximos buses →";
+    root.append(name, link);
+    new maplibregl.Popup({ offset: 8, closeButton: false, maxWidth: "260px" }).setLngLat((f.geometry as GeoJSON.Point).coordinates as [number, number]).setDOMContent(root).addTo(map);
+  });
+  map.on("mouseenter", "stops", () => (map.getCanvas().style.cursor = "pointer"));
+  map.on("mouseleave", "stops", () => (map.getCanvas().style.cursor = ""));
+}
+
 const isMulti = (c: LngLat[] | LngLat[][]): c is LngLat[][] => Array.isArray(c[0]?.[0]);
 const pointsOf = (c: LngLat[] | LngLat[][]): LngLat[] => (isMulti(c) ? c.flat() : c);
-
-function LineBadge({ line, large = false, small = false }: { line: string | null; large?: boolean; small?: boolean }) {
-  return (
-    <span className={`inline-flex shrink-0 items-center justify-center rounded-lg font-bold text-white ${large ? "h-11 min-w-11 px-2 text-lg" : small ? "h-6 min-w-6 px-1 text-xs" : "h-8 min-w-8 px-1.5 text-sm"}`}
-      style={{ background: lineColor(line) }}>
-      {line ?? "?"}
-    </span>
-  );
-}

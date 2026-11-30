@@ -23,6 +23,11 @@ describe("cerca de acá", () => {
     expect(area.options.map((o) => o.line).sort()).toEqual(["12", "41"]);
   });
 
+  it("en una parada, solo los recorridos que pasan por ella", () => {
+    const area = nearbyArea(catalog, at(0, 100), 300, new Set(["8:0200"]));
+    expect(area.options.map((o) => o.line)).toEqual(["12"]);
+  });
+
   it("ordena primero las líneas con un bus en camino y da su llegada", () => {
     const area = nearbyArea(catalog, at(0, 50));
     let tracks: Tracks = new Map();
