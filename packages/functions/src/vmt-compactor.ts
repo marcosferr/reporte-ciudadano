@@ -1,4 +1,4 @@
-import { addDays, DayCompactor, localParts, pollKeysForDay, positionsKey, rawBusesPrefix, saveRouteActivity, type BusPoll } from "@rc/core/vmt-history";
+import { addDays, DayCompactor, localParts, pollKeysForDay, positionsKey, rawBusesPrefix, saveLineActivity, saveRouteActivity, type BusPoll } from "@rc/core/vmt-history";
 import { getJsonGz, listKeys, putParquet } from "./vmt-store";
 
 // Archivos leídos a la vez: cada uno pesa ~30 KB comprimido.
@@ -33,7 +33,9 @@ export async function handler(event?: { date?: string }) {
   const activity = day.activity();
   await putParquet(positionsKey(date), day.parquet());
   await saveRouteActivity(date, activity);
-  const result = { date, files: keys.length, failed, positions: day.size, activityRows: activity.length };
+  const lines = day.lineActivity();
+  await saveLineActivity(date, lines);
+  const result = { date, files: keys.length, failed, positions: day.size, activityRows: activity.length, lineRows: lines.length };
   console.log("día compactado", result);
   return result;
 }

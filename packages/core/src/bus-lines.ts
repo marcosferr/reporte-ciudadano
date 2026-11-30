@@ -6,7 +6,7 @@ import { normLine, type Catalog, type CatalogRoute } from "./bus-catalog";
 import { normSearch } from "./place-search";
 
 export interface LineEntry {
-  /** `22-41`: empresa y número. Va en la URL de la línea. */
+  /** `41-nanduti-sa`: número y empresa, para la URL de la línea (/buses/linea/41-nanduti-sa). */
   id: string;
   companyCode: number;
   companyName: string | null;
@@ -19,6 +19,15 @@ export interface LineEntry {
   text: string;
 }
 
+const slugify = (s: string) => normSearch(s).replace(/ /g, "-");
+
+/** El identificador de una línea en la URL. Sin número de línea, el recorrido (`recorrido-01de-nanduti-sa`). */
+export function lineSlug(line: string | null, companyName: string | null, route?: string): string {
+  const company = slugify(companyName ?? "") || "sin-empresa";
+  const num = line ? slugify(normLine(line)) : "";
+  return num ? `${num}-${company}` : `recorrido-${route ?? "0000"}-${company}`;
+}
+
 const order = (a: LineEntry, b: LineEntry) =>
   (a.line === null ? 1 : 0) - (b.line === null ? 1 : 0) ||
   (a.line ?? "").localeCompare(b.line ?? "", "es", { numeric: true }) ||
@@ -28,11 +37,14 @@ export function lineIndex(catalog: Catalog): LineEntry[] {
   const byId = new Map<string, LineEntry>();
   for (const r of catalog.routes.values()) {
     const line = r.line ? normLine(r.line) || null : null;
-    const id = line ? `${r.companyCode}-${line.toLowerCase().replace(/[^a-z0-9]+/g, "")}` : `${r.companyCode}-r${r.route}`;
+    const id = lineSlug(line ? r.line : null, r.companyName, r.route);
     let e = byId.get(id);
+    // Dos empresas con el mismo nombre normalizado: la segunda lleva el código para no pisar a la primera.
+    if (e && e.companyCode !== r.companyCode) e = byId.get(`${id}-${r.companyCode}`);
     if (!e) {
-      e = { id, companyCode: r.companyCode, companyName: r.companyName, line: line && r.line!.split(/\s*-\s*/)[0].trim(), routes: [], places: [], text: "" };
-      byId.set(id, e);
+      const key = byId.has(id) ? `${id}-${r.companyCode}` : id;
+      e = { id: key, companyCode: r.companyCode, companyName: r.companyName, line: line && r.line!.split(/\s*-\s*/)[0].trim(), routes: [], places: [], text: "" };
+      byId.set(key, e);
     }
     e.routes.push(r);
     for (const p of [r.from, r.to]) if (p && !e.places.some((q) => normSearch(q) === normSearch(p))) e.places.push(p);

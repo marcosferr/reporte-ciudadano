@@ -133,6 +133,13 @@ export interface RouteActivity {
   buses: number; moving_buses: number; reports: number; avg_speed: number | null;
 }
 
+export interface LineActivity {
+  hour: Date; company_code: number; line: string; buses: number; moving_buses: number;
+}
+
+/** "41 - 1" → "41": la línea sin ramal, como la agrupan bus-lines.ts y la página de cada línea. */
+export const lineKey = (label: string | null): string | null => label?.split(/\s*-\s*/)[0].trim().toUpperCase() || null;
+
 interface Position {
   reported_at: number; seen_at: number; company_code: number; bus_id: number; route_hex: string; line: string | null;
   lat: number; lon: number; speed: number | null; heading: number | null;
@@ -225,6 +232,24 @@ export class DayCompactor {
     });
   }
 
+  /** Actividad por hora y línea: un bus cuenta una vez aunque cambie de ramal (de la ida a la vuelta) en la hora. */
+  lineActivity(): LineActivity[] {
+    const groups = new Map<string, { hour: number; company_code: number; line: string; buses: Set<number>; moving: Set<number> }>();
+    for (const p of this.byReport.values()) {
+      const line = lineKey(p.line);
+      if (!line) continue;
+      const hour = p.reported_at - (p.reported_at % 3_600_000);
+      const key = `${hour}|${p.company_code}|${line}`;
+      let g = groups.get(key);
+      if (!g) groups.set(key, (g = { hour, company_code: p.company_code, line, buses: new Set(), moving: new Set() }));
+      g.buses.add(p.bus_id);
+      if (p.speed !== null && p.speed >= MOVING_KMH) g.moving.add(p.bus_id);
+    }
+    return [...groups.values()]
+      .map((g) => ({ hour: new Date(g.hour), company_code: g.company_code, line: g.line, buses: g.buses.size, moving_buses: g.moving.size }))
+      .sort((a, b) => a.hour.getTime() - b.hour.getTime() || a.company_code - b.company_code || a.line.localeCompare(b.line));
+  }
+
   /** Actividad por hora y recorrido. La hora de Paraguay empieza en hora UTC exacta, así que se agrupa por hora UTC. */
   activity(): RouteActivity[] {
     const groups = new Map<string, { hour: number; company_code: number; route_hex: string; buses: Set<number>; moving: Set<number>; reports: number; speedSum: number; speedN: number }>();
@@ -249,6 +274,15 @@ export class DayCompactor {
       }))
       .sort((a, b) => a.hour.getTime() - b.hour.getTime() || a.company_code - b.company_code || a.route_hex.localeCompare(b.route_hex));
   }
+}
+
+/** Reemplaza la actividad por línea guardada del día. */
+export async function saveLineActivity(date: string, rows: LineActivity[]): Promise<void> {
+  const [start, end] = dayBounds(date);
+  await sql().begin(async (tx) => {
+    await tx`DELETE FROM bus_line_activity WHERE hour >= ${start} AND hour < ${end}`;
+    for (let i = 0; i < rows.length; i += 1000) await tx`INSERT INTO bus_line_activity ${tx(rows.slice(i, i + 1000))}`;
+  });
 }
 
 /** Reemplaza la actividad guardada del día (se puede volver a compactar un día sin duplicar). */

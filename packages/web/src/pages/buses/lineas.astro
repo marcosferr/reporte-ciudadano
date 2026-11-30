@@ -1,0 +1,51 @@
+---
+import Base from "../../layouts/Base.astro";
+import { lineColor } from "../../lib/client/line-color";
+import { capitalize, companyName } from "../../lib/client/transit-format";
+import { busLines } from "../../lib/server/buses";
+
+const lines = await busLines();
+Astro.response.headers.set("Cache-Control", "public, max-age=300, s-maxage=3600");
+---
+<Base title="Líneas de colectivo" active="colectivos"
+  description={`Las ${lines.length} líneas de colectivo del área metropolitana de Asunción: recorridos, buses en vivo y cuántos circulan a cada hora.`}>
+  <div class="mx-auto max-w-3xl space-y-4 px-4 py-6">
+    <a href="/buses" class="text-sm font-semibold text-accent">← Mapa en vivo</a>
+    <h1 class="text-3xl font-extrabold">Líneas de colectivo</h1>
+    <div>
+      <label for="filtro-lineas" class="sr-only">Filtrar por número, empresa o lugar</label>
+      <input id="filtro-lineas" class="input py-2.5" type="search" autocomplete="off" placeholder="Número, empresa o lugar" />
+      <p id="filtro-estado" role="status" class="mt-1 text-xs text-fg-subtle">{lines.length} líneas</p>
+    </div>
+    <ul id="lista-lineas" class="divide-y divide-line rounded-2xl bg-surface ring-1 ring-line">
+      {lines.map((l) => (
+        <li data-text={l.text}>
+          <a href={`/buses/linea/${l.id}`} class="flex items-center gap-3 px-4 py-3 hover:bg-surface-2">
+            <span class="inline-flex h-9 min-w-9 items-center justify-center rounded-lg px-1.5 font-bold text-white" style={`background:${lineColor(l.line)}`}>{l.line ?? "?"}</span>
+            <span class="min-w-0">
+              <span class="block truncate font-semibold">{l.companyName ? companyName(l.companyName) : "Empresa sin nombre"}</span>
+              <span class="block truncate text-sm text-fg-subtle">{l.places.slice(0, 4).map(capitalize).join(" · ") || "Extremos no publicados"} · {l.routes.length} {l.routes.length === 1 ? "ramal" : "ramales"}</span>
+            </span>
+          </a>
+        </li>
+      ))}
+    </ul>
+  </div>
+</Base>
+<script>
+  import { normSearch } from "@rc/core/place-search";
+  const input = document.getElementById("filtro-lineas") as HTMLInputElement;
+  const status = document.getElementById("filtro-estado")!;
+  const items = [...document.querySelectorAll<HTMLLIElement>("#lista-lineas > li")];
+  input.addEventListener("input", () => {
+    const words = normSearch(input.value).split(" ").filter(Boolean);
+    let shown = 0;
+    for (const li of items) {
+      const text = li.dataset.text ?? "";
+      const ok = words.every((w) => text.includes(w));
+      li.hidden = !ok;
+      if (ok) shown++;
+    }
+    status.textContent = `${shown} ${shown === 1 ? "línea" : "líneas"}`;
+  });
+</script>
