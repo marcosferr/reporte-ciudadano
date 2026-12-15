@@ -1,5 +1,28 @@
 # Reporte Ciudadano
 
+## English summary
+
+Reporte Ciudadano is an open platform for reporting and tracking urban problems in Paraguay on a public map. It covers issues such as potholes, flooding, insecurity, illegal dumps, out-of-season electoral propaganda and street lighting. Live at https://ciudadano.com.py since October 2026.
+
+- **Report without an account**, with up to 4 photos. It works offline: the report is queued and sent when the signal returns.
+- **Privacy by default.** Photos go through automatic moderation (Amazon Rekognition) that blurs faces before publishing. IP addresses are stored only as salted hashes.
+- **Follow-up and open data.** Every report has a public code and a status history. The platform offers statistics by department and district, polygon queries and GeoJSON/CSV exports, licensed CC BY 4.0 and without reporters' personal data ([open data](https://ciudadano.com.py/datos-abiertos)).
+- **Low cost.** It runs on AWS for about USD 21/month in fixed costs (SST, Lambda, PostgreSQL + PostGIS, S3, CloudFront). The code is MIT-licensed.
+
+### Bus GPS analysis (Asunción, 2026)
+
+Every minute, the platform also records the position of every bus published by the transport authority's public prototype (VMT/MOPC). The collector costs under USD 2/month ([technical notes](docs/HISTORICO_VMT.md)). Over 36 days (14 Oct – 18 Nov 2026) it collected **32.1 million GPS positions from 1,790 buses on 65 lines**. Comparing the declared routes with the observed ones found:
+
+- about **235 km of streets that buses use almost daily but that are not on their official route**, with **46 of 64 lines** running off their declared routes;
+- **89 routes** that buses report but that have no published map;
+- **82% of the 340 official routes** loaded on 1 January 2025 and never updated since.
+
+The same data powers [¿Cuándo salgo?](https://ciudadano.com.py/buses/cuando-salgo) ("When should I leave?"), which tells riders when to leave for their stop. When the bus is under 5 minutes away, its median error is **0.8 minutes**, validated against 6,816 real arrivals at 600 stops. The calculation runs on the rider's phone, so no server learns which stop a person uses. Only aggregated figures and code are published; raw data stays private until the authority confirms its license.
+
+The documentation below is in Spanish.
+
+---
+
 Plataforma abierta para reportar y dar seguimiento a problemas urbanos de Paraguay —baches, raudales, inseguridad, vertederos ilegales, propaganda electoral fuera de fecha, alumbrado— con mapa, fotos y consultas GIS.
 
 **Producción:** https://ciudadano.com.py
